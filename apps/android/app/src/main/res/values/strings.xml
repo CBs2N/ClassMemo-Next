@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">班级平台</string>
+    <string name="offline_title">暂时连不上班级平台</string>
+    <string name="offline_default_reason">请检查网络连接后重试</string>
+    <string name="offline_server">服务器：%1$s</string>
+    <string name="retry">重新加载</string>
+    <string name="no_app_for_link">没有可以打开此链接的应用</string>
+    <string name="download_started">已开始下载，可在系统下载通知中查看</string>
+    <string name="download_failed">下载启动失败，请稍后重试</string>
+    <string name="download_need_storage">需要存储权限才能保存附件</string>
+    <string name="download_only_internal">只允许下载本站附件</string>
+    <string name="download_description">来自班级平台的附件</string>
+</resources>

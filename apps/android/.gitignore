@@ -1,0 +1,10 @@
+.gradle/
+build/
+app/build/
+dist/
+local.properties
+keystore.properties
+keystore/*.jks
+*.iml
+.idea/
+captures/

@@ -1,0 +1,33 @@
+[package]
+name = "memo-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "班级门户领域层：数据模型、存储、鉴权与业务规则（不依赖 HTTP 框架）"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+bcrypt.workspace = true
+aes-gcm.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+base64.workspace = true
+rand.workspace = true
+hex.workspace = true
+constant_time_eq.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+regex.workspace = true
+once_cell.workspace = true
+percent-encoding.workspace = true
+pinyin.workspace = true
+ammonia.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

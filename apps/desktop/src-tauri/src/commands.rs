@@ -1,0 +1,363 @@
+﻿//! 暴露给前端的 Tauri 命令。函数名与返回值结构是 IPC 契约，不可随意改。
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
+
+use crate::app::CLIENT_VERSION;
+use crate::client_update;
+use crate::config::{self, Config};
+use crate::logging;
+use crate::server;
+use crate::state::{AppState, RuntimeInfo};
+use crate::tray;
+use crate::update::{self, CheckResult};
+use crate::windows;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiState {
+    client_version: &'static str,
+    web_version: String,
+    last_check: String,
+    has_update: bool,
+    auto_check: bool,
+    auto_float: bool,
+    float_mode: String,
+    float_topmost: bool,
+    float_opacity: f64,
+    float_focus_mode: bool,
+    float_simulate_day: u8,
+    auto_start: bool,
+    hide_in_fullscreen: bool,
+    float_visible: bool,
+    server_base: String,
+}
+
+/// 改配置的通用路径：锁内只改内存，返回快照供锁外落盘。
+fn mutate_config(state: &AppState, apply: impl FnOnce(&mut Config)) -> Result<Config, String> {
+    let mut cfg = state.lock_config()?;
+    apply(&mut cfg);
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+pub fn get_state(app: AppHandle, state: State<'_, AppState>) -> UiState {
+    let cfg = state.config_snapshot().unwrap_or_else(|e| {
+        logging::debug_log(&app, &format!("读取配置失败：{e}"));
+        Config::default()
+    });
+    let rt = state.runtime_snapshot().unwrap_or_else(|e| {
+        logging::debug_log(&app, &format!("读取运行状态失败：{e}"));
+        RuntimeInfo::default()
+    });
+    let server_base = cfg.base();
+    UiState {
+        client_version: CLIENT_VERSION,
+        web_version: rt.web_version,
+        last_check: rt.last_check,
+        has_update: rt.has_update,
+        auto_check: cfg.auto_check,
+        auto_float: cfg.auto_float,
+        float_mode: cfg.float_mode,
+        float_topmost: cfg.float_topmost,
+        float_opacity: cfg.float_opacity,
+        float_focus_mode: cfg.float_focus_mode,
+        float_simulate_day: cfg.float_simulate_day,
+        auto_start: cfg.auto_start,
+        hide_in_fullscreen: cfg.hide_in_fullscreen,
+        float_visible: windows::float_visible(&app),
+        server_base,
+    }
+}
+
+#[tauri::command]
+pub async fn check_web_update(app: AppHandle) -> Result<CheckResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        update::do_check(&app, state.inner())
+    })
+    .await
+    .map_err(|e| format!("更新检查任务失败：{e}"))?
+}
+
+/// 检查客户端程序更新；有新版则自动把安装包下载到本机 updates 目录。
+#[tauri::command]
+pub async fn check_client_update(
+    app: AppHandle,
+    force: Option<bool>,
+) -> Result<client_update::UpdateStatus, String> {
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || client_update::check_and_download(&app, force))
+        .await
+        .map_err(|e| format!("客户端更新检查失败：{e}"))?
+}
+
+/// 启动已下载的安装包（UAC 由安装程序自己申请）。
+#[tauri::command]
+pub fn install_client_update(path: String) -> Result<(), String> {
+    client_update::install(&path)
+}
+
+#[tauri::command]
+pub fn set_auto_check(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let snapshot = mutate_config(&state, |c| c.auto_check = enabled)?;
+    config::save(&app, &snapshot)
+}
+
+#[tauri::command]
+pub fn set_auto_float(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let snapshot = mutate_config(&state, |c| c.auto_float = enabled)?;
+    config::save(&app, &snapshot)
+}
+
+#[tauri::command]
+pub fn set_server_base(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    base: String,
+) -> Result<(), String> {
+    let cleaned = base.trim().trim_end_matches('/').to_string();
+    // 先校验再落盘：非法地址不应该写进 config.json（写进去下次启动就再也连不上）
+    server::validate_server_base(&cleaned)?;
+    let snapshot = mutate_config(&state, |c| c.server_base = cleaned)?;
+    config::save(&app, &snapshot)?;
+
+    let _ = windows::open_platform(&app, &state, true);
+    if let Some(w) = app.get_webview_window(windows::FLOAT) {
+        // 与 create_float_window 一样带 cache-buster：不带的话 WebView2 会直接用缓存，
+        // 切换服务器后浮窗显示的仍是上一个站点的页面。
+        let base = state.config_snapshot()?.base();
+        let url = server::parse_url(&server::cache_buster(&server::join(&base, "float.html")))?;
+        w.navigate(url).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_ui(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    windows::open_platform(&app, &state, true)
+}
+
+#[tauri::command]
+pub fn launcher_shown(app: AppHandle) {
+    if let Some(w) = app.get_webview_window(windows::MAIN) {
+        let _ = w.set_title("班级平台 · 设置");
+    }
+}
+
+#[tauri::command]
+pub fn float_show(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    windows::show_float(&app, &state)
+}
+
+#[tauri::command]
+pub fn float_hide(app: AppHandle) -> Result<String, String> {
+    windows::hide_float(&app)
+}
+
+#[tauri::command]
+pub fn float_set_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: String,
+    w: f64,
+    h: f64,
+) -> Result<(), String> {
+    windows::set_float_mode(&app, &state, &mode, w, h)
+}
+
+#[tauri::command]
+pub fn float_set_topmost(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    windows::set_float_topmost(&app, &state, enabled)
+}
+
+#[tauri::command]
+pub fn float_set_opacity(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    value: f64,
+) -> Result<(), String> {
+    let value = if value.is_nan() {
+        1.0
+    } else {
+        value.clamp(0.7, 1.0)
+    };
+    let snapshot = mutate_config(&state, |c| c.float_opacity = value)?;
+    config::save(&app, &snapshot)
+}
+
+#[tauri::command]
+pub fn float_set_focus_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let snapshot = mutate_config(&state, |c| c.float_focus_mode = enabled)?;
+    config::save(&app, &snapshot)
+}
+
+#[tauri::command]
+pub fn float_set_simulate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    day: u8,
+) -> Result<(), String> {
+    let day = if day > 5 { 0 } else { day };
+    let snapshot = mutate_config(&state, |c| c.float_simulate_day = day)?;
+    config::save(&app, &snapshot)
+}
+
+#[tauri::command]
+pub fn float_set_auto_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    apply_auto_start(enabled)?;
+    let snapshot = mutate_config(&state, |c| c.auto_start = enabled)?;
+    config::save(&app, &snapshot)
+}
+
+#[cfg(windows)]
+fn apply_auto_start(enabled: bool) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY_CURRENT_USER,
+        KEY_SET_VALUE, REG_SZ,
+    };
+
+    let exe = if enabled {
+        Some(std::env::current_exe().map_err(|e| format!("获取程序路径失败：{e}"))?)
+    } else {
+        None
+    };
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let value_name: Vec<u16> = "ClassMemo".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut key = std::ptr::null_mut();
+    let open_status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut key,
+        )
+    };
+    if open_status != ERROR_SUCCESS {
+        return Err(format!("打开开机自启注册表项失败：{open_status}"));
+    }
+
+    let status = if let Some(exe) = exe {
+        let data: Vec<u16> = format!("\"{}\"", exe.to_string_lossy())
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            RegSetValueExW(
+                key,
+                value_name.as_ptr(),
+                0,
+                REG_SZ,
+                data.as_ptr().cast::<u8>(),
+                (data.len() * 2) as u32,
+            )
+        }
+    } else {
+        unsafe { RegDeleteValueW(key, value_name.as_ptr()) }
+    };
+    unsafe {
+        RegCloseKey(key);
+    }
+
+    if status == ERROR_SUCCESS || (!enabled && status == ERROR_FILE_NOT_FOUND) {
+        Ok(())
+    } else {
+        Err(format!("写入开机自启注册表项失败：{status}"))
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_auto_start(_enabled: bool) -> Result<(), String> {
+    Err("开机自启仅支持 Windows".to_string())
+}
+
+#[tauri::command]
+pub fn float_report_status(
+    app: AppHandle,
+    title: String,
+    tooltip: String,
+) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window(windows::FLOAT) {
+        let _ = w.set_title(&title);
+    }
+    let tooltip: String = tooltip.chars().take(120).collect();
+    if let Some(tray) = app.tray_by_id(tray::TRAY_ID) {
+        let _ = tray.set_tooltip(Some(tooltip.as_str()));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn float_focus_show(
+    app: AppHandle,
+    _state: State<'_, AppState>,
+    topmost: bool,
+) -> Result<(), String> {
+    windows::focus_show(&app, topmost)
+}
+
+#[tauri::command]
+pub fn float_get_position(app: AppHandle) -> Result<Option<(f64, f64)>, String> {
+    windows::get_float_position(&app)
+}
+
+#[tauri::command]
+pub fn float_set_position(app: AppHandle, x: f64, y: f64) -> Result<(), String> {
+    windows::set_float_position(&app, x, y)
+}
+
+#[tauri::command]
+pub fn float_resize(app: AppHandle, w: f64, h: f64) -> Result<(), String> {
+    windows::resize_float(&app, w, h)
+}
+
+#[tauri::command]
+pub fn float_open_platform(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    windows::open_platform(&app, &state, true)
+}
+
+#[tauri::command]
+pub fn float_open_settings(app: AppHandle) -> Result<(), String> {
+    // 悬浮窗右键「设置…」→ 主窗口切到本地设置页
+    windows::show_settings(&app)
+}
+
+#[tauri::command]
+pub fn app_exit(app: AppHandle) {
+    // 悬浮窗右键「退出」：真正结束进程（与托盘「退出」同义）
+    windows::quit(&app);
+}
+
+#[tauri::command]
+pub fn float_set_hide_in_fullscreen(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    windows::set_hide_in_fullscreen(&app, &state, enabled)
+}

@@ -1,0 +1,66 @@
+﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+// 班级平台桌面端：Tauri 2 + Vue + Rust
+// · 启动直接进入班级平台（主窗口），第二个 WebView 窗口显示课表悬浮窗（默认显示）
+// · 悬浮窗页面是主站的 /float.html，与主站同域，共用 WebView2 的登录 cookie；
+//   不再打包 71MB 的 .NET CourseFloat.exe，也不再起第二个运行时
+// · 托盘控制悬浮窗显隐 / 回到设置 / 退出
+
+mod app;
+mod client_update;
+// 当前桌面端命令实现位于 commands.rs；显式指定以避免与并存的 commands/mod.rs 歧义。
+#[path = "commands.rs"]
+mod commands;
+mod config;
+mod logging;
+mod server;
+mod state;
+mod tray;
+mod update;
+mod windows;
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(app::setup)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::check_web_update,
+            commands::check_client_update,
+            commands::install_client_update,
+            commands::set_auto_check,
+            commands::set_auto_float,
+            commands::set_server_base,
+            commands::open_ui,
+            commands::launcher_shown,
+            commands::float_show,
+            commands::float_hide,
+            commands::float_set_mode,
+            commands::float_set_topmost,
+            commands::float_set_opacity,
+            commands::float_set_focus_mode,
+            commands::float_set_simulate,
+            commands::float_set_auto_start,
+            commands::float_report_status,
+            commands::float_focus_show,
+            commands::float_get_position,
+            commands::float_set_position,
+            commands::float_resize,
+            commands::float_open_platform,
+            commands::float_open_settings,
+            commands::app_exit,
+            commands::float_set_hide_in_fullscreen,
+        ])
+        .build(tauri::generate_context!())
+        .expect("班级平台桌面端启动失败")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Err(e) = windows::save_config(app) {
+                    logging::debug_log(app, &format!("退出时保存悬浮窗位置失败：{e}"));
+                }
+            }
+        });
+}
+
+fn main() {
+    run();
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_background">#E8EDFA</color>
+    <color name="ink">#16203A</color>
+    <color name="muted">#5E6A85</color>
+    <color name="brand">#4F5DFF</color>
+    <color name="icon_background">#EAF0FF</color>
+</resources>

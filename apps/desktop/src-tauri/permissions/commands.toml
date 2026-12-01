@@ -1,0 +1,120 @@
+# 应用自定义命令的权限定义（Tauri v2）。
+# 远程 origin（浮窗）与本地窗口都必须在这里显式声明，才能在 capabilities 里引用。
+
+[[permission]]
+identifier = "allow-get-state"
+description = "读取桌面端配置与运行状态"
+commands.allow = ["get_state"]
+
+[[permission]]
+identifier = "allow-check-web-update"
+description = "检查网页端更新"
+commands.allow = ["check_web_update"]
+
+[[permission]]
+identifier = "allow-set-auto-check"
+description = "开关启动时自动检查更新"
+commands.allow = ["set_auto_check"]
+
+[[permission]]
+identifier = "allow-set-auto-float"
+description = "开关启动时自动显示悬浮窗"
+commands.allow = ["set_auto_float"]
+
+[[permission]]
+identifier = "allow-set-server-base"
+description = "切换服务器地址"
+commands.allow = ["set_server_base"]
+
+[[permission]]
+identifier = "allow-open-ui"
+description = "打开班级平台主窗口"
+commands.allow = ["open_ui"]
+
+[[permission]]
+identifier = "allow-launcher-shown"
+description = "启动器页面已显示"
+commands.allow = ["launcher_shown"]
+
+[[permission]]
+identifier = "allow-float-get-position"
+description = "读取课表悬浮窗当前位置"
+commands.allow = ["float_get_position"]
+
+[[permission]]
+identifier = "allow-float-set-position"
+description = "移动课表悬浮窗到指定位置"
+commands.allow = ["float_set_position"]
+
+[[permission]]
+identifier = "allow-float-show"
+description = "显示课表悬浮窗"
+commands.allow = ["float_show"]
+
+[[permission]]
+identifier = "allow-float-hide"
+description = "隐藏课表悬浮窗到托盘"
+commands.allow = ["float_hide"]
+
+[[permission]]
+identifier = "allow-float-set-mode"
+description = "切换悬浮窗显示模式（详细/精简/极简）"
+commands.allow = ["float_set_mode"]
+
+[[permission]]
+identifier = "allow-float-set-topmost"
+description = "切换悬浮窗窗口置顶"
+commands.allow = ["float_set_topmost"]
+
+[[permission]]
+identifier = "allow-float-resize"
+description = "按内容校准悬浮窗尺寸"
+commands.allow = ["float_resize"]
+
+[[permission]]
+identifier = "allow-float-open-platform"
+description = "从悬浮窗打开班级平台"
+commands.allow = ["float_open_platform"]
+
+[[permission]]
+identifier = "allow-float-open-settings"
+description = "从悬浮窗打开桌面端设置页"
+commands.allow = ["float_open_settings"]
+
+[[permission]]
+identifier = "allow-app-exit"
+description = "退出桌面端"
+commands.allow = ["app_exit"]
+[[permission]]
+identifier = "allow-float-set-hide-in-fullscreen"
+description = "开关全屏时自动隐藏悬浮窗"
+commands.allow = ["float_set_hide_in_fullscreen"]
+[[permission]]
+identifier = "allow-float-set-opacity"
+description = "设置悬浮窗内容不透明度"
+commands.allow = ["float_set_opacity"]
+
+[[permission]]
+identifier = "allow-float-set-focus-mode"
+description = "开关上课专注模式"
+commands.allow = ["float_set_focus_mode"]
+
+[[permission]]
+identifier = "allow-float-set-simulate"
+description = "设置悬浮窗模拟课表日期"
+commands.allow = ["float_set_simulate"]
+
+[[permission]]
+identifier = "allow-float-set-auto-start"
+description = "开关开机自动启动"
+commands.allow = ["float_set_auto_start"]
+
+[[permission]]
+identifier = "allow-float-report-status"
+description = "更新悬浮窗任务栏标题与托盘提示"
+commands.allow = ["float_report_status"]
+
+[[permission]]
+identifier = "allow-float-focus-show"
+description = "专注模式下请求显示悬浮窗"
+commands.allow = ["float_focus_show"]

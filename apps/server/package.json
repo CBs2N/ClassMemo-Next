@@ -1,0 +1,25 @@
+{
+  "name": "class-portal-server",
+  "version": "2.0.0",
+  "description": "班级门户后端 API 服务 - Express + node:sqlite + JWT",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/index.js",
+    "seed": "node --disable-warning=ExperimentalWarning src/seed.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/dto.test.mjs && node --disable-warning=ExperimentalWarning test/verify.mjs"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^2.3.0",
+    "ws": "^8.18.0"
+  }
+}

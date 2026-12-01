@@ -1,0 +1,38 @@
+{
+  "name": "class-portal",
+  "version": "2.0.0",
+  "private": true,
+  "description": "班级门户在线平台 - Tauri + Vue 3 + Rust 重构版",
+  "scripts": {
+    "dev:web": "pnpm --filter web dev",
+    "build:web": "pnpm --filter memo-web build",
+    "preview:web": "pnpm --filter web preview",
+    "dev:desktop": "pnpm --filter desktop dev",
+    "build:desktop": "pnpm --filter desktop build",
+    "dev:server": "pnpm --filter server dev",
+    "start:server": "pnpm --filter server start",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "prepare": "husky install"
+  },
+  "keywords": ["vue", "tauri", "rust", "class-portal"],
+  "author": "CBs2N",
+  "license": "AGPL-3.0",
+  "packageManager": "pnpm@9.12.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.5.0",
+    "@commitlint/config-conventional": "^19.5.0",
+    "@types/node": "^22.7.5",
+    "eslint": "^9.11.1",
+    "husky": "^9.1.6",
+    "lint-staged": "^15.2.10",
+    "prettier": "^3.3.3",
+    "stylelint": "^16.9.0",
+    "typescript": "^5.6.2",
+    "vitest": "^2.1.2"
+  }
+}

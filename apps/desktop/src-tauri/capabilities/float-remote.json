@@ -1,0 +1,29 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "float-remote",
+  "description": "课表悬浮窗加载远程 /float.html；通配远程 origin 仅授权浮窗所需的最小命令集。",
+  "windows": ["float"],
+  "remote": {
+    "urls": ["https://*:*", "http://*:*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-get-state",
+    "allow-float-get-position",
+    "allow-float-set-position",
+    "allow-float-show",
+    "allow-float-hide",
+    "allow-float-set-mode",
+    "allow-float-set-topmost",
+    "allow-float-set-opacity",
+    "allow-float-set-focus-mode",
+    "allow-float-set-simulate",
+    "allow-float-report-status",
+    "allow-float-focus-show",
+    "allow-float-resize",
+    "allow-float-open-platform",
+    "allow-float-open-settings",
+    "allow-float-set-hide-in-fullscreen",
+    "allow-app-exit"
+  ]
+}

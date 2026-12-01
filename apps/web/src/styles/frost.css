@@ -1,0 +1,42 @@
+/* 主题二：磨砂玻璃 —— 原来的「液态玻璃」改名保留：浅色亚克力磨砂，安静耐看 */
+
+:root[data-theme='frost'] {
+  --bg: #eef2fb;
+  --bg-grad:
+    radial-gradient(900px 600px at 88% -8%, rgba(124, 140, 255, 0.45), transparent 60%),
+    radial-gradient(820px 600px at -10% 22%, rgba(45, 212, 191, 0.3), transparent 58%),
+    radial-gradient(780px 700px at 55% 112%, rgba(255, 158, 214, 0.35), transparent 62%),
+    linear-gradient(160deg, #f3f7ff 0%, #eef3fd 48%, #f8f3ff 100%);
+  --panel: rgba(255, 255, 255, 0.6);
+  --panel-solid: #ffffff;
+  --line: rgba(28, 36, 64, 0.1);
+  --text: #1c2440;
+  --text-dim: rgba(28, 36, 64, 0.56);
+  --accent: #5b6cff;
+  --accent-strong: #3f51e0;
+  --accent-grad: linear-gradient(135deg, #6d4bd8, #3b82f6 55%, #2dd4bf);
+  --hover: rgba(91, 108, 255, 0.09);
+  --active-bg: rgba(91, 108, 255, 0.16);
+  --focus-ring: rgba(91, 108, 255, 0.25);
+  --sidebar-bg: rgba(255, 255, 255, 0.55);
+  --topbar-bg: rgba(255, 255, 255, 0.5);
+  --input-bg: rgba(255, 255, 255, 0.78);
+  --input-border: rgba(28, 36, 64, 0.14);
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #dc2626;
+  --shadow: 0 4px 20px rgba(40, 60, 120, 0.08);
+  --shadow-lg: 0 18px 48px rgba(40, 60, 120, 0.18);
+  --blur: blur(18px) saturate(150%);
+}
+
+:root[data-theme='frost'] .card,
+:root[data-theme='frost'] .topbar,
+:root[data-theme='frost'] .sidebar {
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+:root[data-theme='frost'] .nav-item.active {
+  box-shadow: inset 0 0 0 1px rgba(91, 108, 255, 0.28);
+}

@@ -1,0 +1,239 @@
+﻿//! 配置文件：结构定义、schema 迁移、原子读写。
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
+
+use crate::logging;
+use crate::server;
+
+/// 默认服务器地址。可被 `config.json` 的 serverBase，
+/// 或环境变量 `CLASSMEMO_SERVER` 覆盖 —— 换服务器不用改代码重发版。
+pub const DEFAULT_BASE: &str = "https://example.com";
+/// 配置结构版本。老版 config.json 没有这个字段 → 读到 0，触发一次性迁移。
+pub const CONFIG_SCHEMA: u32 = 3;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default = "default_true")]
+    pub auto_check: bool,
+    /// 启动时自动显示课表悬浮窗
+    #[serde(default = "default_true")]
+    pub auto_float: bool,
+    #[serde(default = "default_mode")]
+    pub float_mode: String,
+    #[serde(default = "default_true")]
+    pub float_topmost: bool,
+    #[serde(default = "default_opacity")]
+    pub float_opacity: f64,
+    #[serde(default = "default_true")]
+    pub float_focus_mode: bool,
+    #[serde(default)]
+    pub float_simulate_day: u8,
+    /// 悬浮窗位置，物理像素。
+    #[serde(default)]
+    pub float_x: Option<i32>,
+    #[serde(default)]
+    pub float_y: Option<i32>,
+    /// 检测到有应用全屏（放映 / 游戏 / 视频）时，只隐藏任务栏条目，浮窗保持显示
+    #[serde(default = "default_true")]
+    pub hide_in_fullscreen: bool,
+    #[serde(default)]
+    pub auto_start: bool,
+    #[serde(default)]
+    pub last_web_version: String,
+    #[serde(default)]
+    pub last_entry: String,
+    /// 平台地址（空 = 用内置默认）
+    #[serde(default)]
+    pub server_base: String,
+    /// 配置结构版本。老版 config.json 没有这个字段 → 读到 0，触发一次性迁移。
+    #[serde(default)]
+    pub schema: u32,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_mode() -> String {
+    "detailed".into()
+}
+fn default_opacity() -> f64 {
+    1.0
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            auto_float: true,
+            float_mode: default_mode(),
+            float_topmost: true,
+            float_opacity: default_opacity(),
+            float_focus_mode: true,
+            float_simulate_day: 0,
+            float_x: None,
+            float_y: None,
+            hide_in_fullscreen: true,
+            auto_start: false,
+            last_web_version: String::new(),
+            last_entry: String::new(),
+            server_base: String::new(),
+            schema: CONFIG_SCHEMA,
+        }
+    }
+}
+
+impl Config {
+    /// 环境变量 > config.json > 内置默认
+    pub fn base(&self) -> String {
+        resolve_base(std::env::var("CLASSMEMO_SERVER").ok(), &self.server_base)
+    }
+
+    /// 悬浮窗页面放在主站 dist 里，与主站同源 → 自动带登录 cookie
+    pub fn float_url(&self) -> String {
+        server::join(&self.base(), "float.html")
+    }
+}
+
+fn resolve_base(env_value: Option<String>, configured: &str) -> String {
+    let raw = env_value
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| Some(configured.to_string()).filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| DEFAULT_BASE.to_string());
+    raw.trim().trim_end_matches('/').to_string()
+}
+
+pub fn path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("config.json"))
+}
+
+pub fn load(app: &AppHandle) -> Config {
+    let mut cfg = match path(app) {
+        Ok(p) => read_or_default(app, &p),
+        Err(_) => Config::default(),
+    };
+    migrate(app, &mut cfg);
+    cfg
+}
+
+fn read_or_default(app: &AppHandle, p: &Path) -> Config {
+    let Ok(text) = fs::read_to_string(p) else {
+        return Config::default();
+    };
+    match serde_json::from_str::<Config>(&text) {
+        Ok(c) => c,
+        Err(e) => {
+            backup_corrupt(app, p, &e.to_string());
+            Config::default()
+        }
+    }
+}
+
+/// 解析失败不能直接覆盖：用户手改过 config.json、或上次写盘被中断，
+/// 先把现场复制一份出来，事后还能人工找回设置。
+fn backup_corrupt(app: &AppHandle, p: &Path, reason: &str) {
+    let ts = Utc::now().format("%Y%m%d%H%M%S");
+    let mut bak = p.to_path_buf();
+    bak.set_file_name(format!("config.json.corrupt-{ts}"));
+    let _ = fs::copy(p, &bak);
+    logging::debug_log(
+        app,
+        &format!(
+            "config.json 解析失败（{reason}），已备份为 {}",
+            bak.display()
+        ),
+    );
+}
+
+/// 从旧版升级：只补缺失字段，不重置用户已选的值。
+fn migrate(app: &AppHandle, cfg: &mut Config) {
+    if cfg.schema >= CONFIG_SCHEMA {
+        return;
+    }
+    cfg.schema = CONFIG_SCHEMA;
+    if cfg.float_mode.trim().is_empty() {
+        cfg.float_mode = default_mode();
+    }
+    let _ = save(app, cfg);
+    logging::debug_log(
+        app,
+        "config migrated to schema 3 (fill missing fields only)",
+    );
+}
+
+/// 原子写：先落 config.json.tmp 再 rename 覆盖，避免写一半断电/崩溃留下半个 JSON。
+pub fn save(app: &AppHandle, c: &Config) -> Result<(), String> {
+    let p = path(app)?;
+    let mut tmp = p.clone();
+    tmp.set_file_name("config.json.tmp");
+    let text = serde_json::to_string_pretty(c).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::write(&tmp, text) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = fs::rename(&tmp, &p) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_stable() {
+        let cfg = Config::default();
+        assert!(cfg.auto_check);
+        assert!(cfg.auto_float);
+        assert!(cfg.float_topmost);
+        assert_eq!(cfg.float_mode, "detailed");
+        assert_eq!(cfg.float_opacity, 1.0);
+        assert!(cfg.float_focus_mode);
+        assert_eq!(cfg.float_simulate_day, 0);
+        assert_eq!(cfg.float_x, None);
+        assert_eq!(cfg.float_y, None);
+        assert!(!cfg.auto_start);
+        assert_eq!(cfg.schema, CONFIG_SCHEMA);
+        assert!(cfg.last_web_version.is_empty());
+        assert!(cfg.last_entry.is_empty());
+        assert!(cfg.server_base.is_empty());
+    }
+
+    #[test]
+    fn partial_config_keeps_user_choices() {
+        // 老配置文件：缺 schema、缺 float_mode，但用户明确关掉过浮窗和置顶
+        let cfg: Config =
+            serde_json::from_str(r#"{"auto_float":false,"float_topmost":false}"#).unwrap();
+        assert!(!cfg.auto_float);
+        assert!(!cfg.float_topmost);
+        assert_eq!(cfg.float_mode, "detailed");
+        assert_eq!(cfg.float_opacity, 1.0);
+        assert!(cfg.float_focus_mode);
+        assert_eq!(cfg.schema, 0);
+        assert!(cfg.auto_check);
+    }
+
+    #[test]
+    fn base_precedence_env_over_config_over_default() {
+        assert_eq!(
+            resolve_base(
+                Some(" https://env.example.com/ ".into()),
+                "https://cfg.example.com"
+            ),
+            "https://env.example.com"
+        );
+        assert_eq!(
+            resolve_base(Some("   ".into()), "https://cfg.example.com/"),
+            "https://cfg.example.com"
+        );
+        assert_eq!(resolve_base(None, ""), DEFAULT_BASE);
+        assert_eq!(resolve_base(None, "  "), DEFAULT_BASE);
+    }
+}
