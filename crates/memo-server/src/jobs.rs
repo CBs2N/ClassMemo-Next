@@ -317,7 +317,7 @@ pub fn attachment_expired(att: &memo_core::model::Attachment, today: &str) -> bo
 pub fn build_daily_digest(state: &SharedState) -> String {
     let db = state.store.read();
     let effective = memo_core::domain::effective_date(&db.settings, chrono::Local::now());
-    let mut lines = vec![format!("📚 高一（11）班 作业提醒（{}）", effective.date)];
+    let mut lines = vec![format!("📚 我的班级 作业提醒（{}）", effective.date)];
     let mut any = false;
     for subject in memo_core::positions::SUBJECTS {
         if let Some(memo) = memo_core::domain::find_memo(&db, &effective.date, subject) {

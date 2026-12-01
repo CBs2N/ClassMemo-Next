@@ -42,7 +42,7 @@ onBeforeUnmount(() => {
     <aside class="sidebar" :class="{ open: ui.sidebarOpen }">
       <div class="brand">
         <div class="brand-text">
-          <strong>高一11班</strong>
+          <strong>{{ ui.classTitle || '我的班级' }}</strong>
           <small>班级门户</small>
         </div>
       </div>

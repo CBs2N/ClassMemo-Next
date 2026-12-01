@@ -8,6 +8,7 @@ import { useUiStore } from './stores/ui'
 import { useUnreadStore } from './stores/unread'
 import { connectWs, disconnectWs, onWs } from './ws'
 import { invalidateMemoCache } from './views/home/homeData'
+import { api } from './api/client'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -88,8 +89,19 @@ function startPerfProbe() {
   try {
     if (localStorage.getItem(PERF_KEY) === '1') { applyLowPerf(); return }
   } catch { /* 隐私模式忽略 */ }
+  // Android WebView（尤其国产 ROM 的旧内核）合成能力弱，默认直接降级：
+  // 液态玻璃的 backdrop-filter 与全屏渐变视差在弱 GPU 上会拖垮滚动。
+  if (/Android/i.test(navigator.userAgent)) { applyLowPerf(); return }
   if (perfRaf) return
   perfRaf = requestAnimationFrame(samplePerf)
+}
+
+// 班级标题：后台可改，存在 settings.classTitle，改完刷新即生效。
+async function loadClassTitle() {
+  try {
+    const meta = await api.get('/api/meta')
+    ui.classTitle = (meta?.classTitle || '').trim()
+  } catch { /* 取不到就用默认文案 */ }
 }
 
 // 登录后建立 WebSocket 广播连接，登出后断开
@@ -97,15 +109,42 @@ watch(
   () => auth.isLogin,
   (yes) => (yes ? connectWs() : disconnectWs()),
 )
+// 未捕获错误兜底：原生错误文案（如 "X is not a function"）看不出出处，
+// 这里把消息 + 出错的脚本文件一起显示出来，线上排查一眼定位。
+function reportError(kind, message, source) {
+  const where = source ? ` @ ${String(source).split('/').pop()}` : ''
+  console.error(`[${kind}] ${message}${where}`, source || '')
+  try {
+    const list = JSON.parse(localStorage.getItem('classmemo.errors') || '[]')
+    list.unshift({ kind, message: String(message).slice(0, 200), where: where.slice(0, 80), at: Date.now() })
+    localStorage.setItem('classmemo.errors', JSON.stringify(list.slice(0, 20)))
+  } catch { /* 隐私模式忽略 */ }
+  ui.toast(`${kind}: ${String(message).slice(0, 60)}${where}`, 'err')
+}
+
+function onWindowError(event) {
+  reportError('页面异常', event.message || '未知错误', event.filename)
+}
+
+function onWindowRejection(event) {
+  const reason = event.reason
+  reportError('未处理的 Promise', (reason && reason.message) || String(reason), '')
+}
+
 onMounted(() => {
+  window.addEventListener('error', onWindowError)
+  window.addEventListener('unhandledrejection', onWindowRejection)
   ui.applyTheme()
   if (auth.isLogin) connectWs()
   window.addEventListener('scroll', onScroll, { passive: true })
   reducedTransparency.addEventListener('change', onScroll)
   onScroll()
   startPerfProbe()
+  void loadClassTitle()
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('error', onWindowError)
+  window.removeEventListener('unhandledrejection', onWindowRejection)
   window.removeEventListener('scroll', onScroll)
   reducedTransparency.removeEventListener('change', onScroll)
   if (scrollRaf) cancelAnimationFrame(scrollRaf)

@@ -196,11 +196,20 @@ pub async fn get_home_layout(
     };
     // canEdit 只是"要不要显示编辑按钮"，真正的权限在 PUT 上再判一次
     let can_edit = memo_core::auth::has_position(&user, "电教委员");
+    let class_title = db
+        .settings
+        .extra
+        .get("classTitle")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default();
     Ok(Json(json!({
         "blocks": blocks,
         "canEdit": can_edit,
         "updatedAt": updated_at,
         "updatedBy": updated_by,
+        "classTitle": class_title,
     }))
     .into_response())
 }
@@ -227,6 +236,12 @@ pub async fn set_home_layout(
     let updated_at = time::now_str();
     let updated_by = me.display_name.clone();
     let saved = blocks.clone();
+    // 班级标题（侧边栏大标题）：随布局一起保存，空串表示用默认文案
+    let class_title = body
+        .get("classTitle")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     mutate_db(&state, |db| {
         db.settings.home_layout = Some(HomeLayout {
             blocks: saved.clone(),
@@ -234,6 +249,14 @@ pub async fn set_home_layout(
             updated_by: updated_by.clone(),
             extra: Default::default(),
         });
+        match &class_title {
+            Some(t) => {
+                db.settings.extra.insert("classTitle".to_string(), Value::String(t.clone()));
+            }
+            None => {
+                db.settings.extra.remove("classTitle");
+            }
+        }
     })?;
     log(
         &state,
@@ -249,6 +272,7 @@ pub async fn set_home_layout(
         "blocks": blocks,
         "updatedAt": updated_at,
         "updatedBy": updated_by,
+        "classTitle": class_title.unwrap_or_default(),
     }))
     .into_response())
 }

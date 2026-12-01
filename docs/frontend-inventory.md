@@ -26,7 +26,7 @@ activities.html、admin.html、ai.html、calendar.html、changelog.html、downlo
 
 `index.html` 的 `.side`（240px 宽、sticky、毛玻璃白底 rgba(255,255,255,.88)+blur(14px)，深色模式 rgba(23,30,46,.92)）。结构自上而下：
 
-- 品牌区：📝 logo + 「高一（11）班」+ 副标「班级在线平台」
+- 品牌区：📝 logo + 「我的班级」+ 副标「班级在线平台」
 - 分组「学 习」：
   1. 🤖 AI 助手 → /ai.html
   2. 📝 备忘录 → /memo.html

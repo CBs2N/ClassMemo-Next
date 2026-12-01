@@ -20,8 +20,8 @@ android {
         applicationId = "com.cbs2n.classmemo.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "3.6.23"
+        versionCode = 14
+        versionName = "3.6.24"
 
         buildConfigField("String", "APP_BASE_URL", "\"https://example.com\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

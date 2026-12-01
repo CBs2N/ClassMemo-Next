@@ -143,7 +143,7 @@ router.beforeEach(async (to, _from, next: NavigationGuardNext) => {
     await authStore.init();
   }
 
-  document.title = `${to.meta.title || '班级门户'} - 高一（11）班`;
+  document.title = `${to.meta.title || '班级门户'} - 班级门户`;
 
   if (to.meta.requiresAuth && !authStore.isLoggedIn) {
     next({ name: 'Login', query: { redirect: to.fullPath } });

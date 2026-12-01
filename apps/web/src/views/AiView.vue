@@ -168,7 +168,7 @@ const statusText = computed(() => {
 
 // 助手名三处同步：页面标题 / 标题 / 页脚（标题与页脚在模板里绑定同一个 assistantName）
 watchEffect(() => {
-  document.title = assistantName.value + ' · 高一（11）班'
+  document.title = assistantName.value + ' · 班级门户'
 })
 
 // —— 本机聊天记录 ——
@@ -411,7 +411,7 @@ onBeforeUnmount(() => {
   busy.value = false
   document.removeEventListener('click', onDocClick, true)
   document.removeEventListener('keydown', onDocKey)
-  document.title = '班级门户 · 高一（11）班'
+  document.title = '班级门户 · 班级门户'
 })
 </script>
 

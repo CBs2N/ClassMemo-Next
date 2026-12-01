@@ -840,7 +840,7 @@ dailyLimit:20, context:true, ctxDays:7, assistantName:'', models:[]
   - `markdown` → `{msgtype:'markdown', markdown:{content:text}}`
   - 其他（含 `text`）→ `{msgtype:'text', text:{content:text}}`
 - `method === 'GET'` 时**不带 body**（`req2.end()`），否则 `req2.end(body)`；headers `Content-Type: application/json` + `Content-Length`；**timeout 10000 ms**；成功判定 `statusCode >= 200 && < 300`；返回 `{ok, status, body(前 200 字符)}`，失败 `{ok:false, error}`。
-- **推送内容**（`buildDailyDigest`，4677–4691）：标题 `📚 高一（11）班 作业提醒（<date>）`，`<date>` = `memo.getEffectiveDate().date`（**可能是被覆盖的日期**）。每科一行 `【学科】<内容（HTML 转纯文本，按行 join '；'）>`；长作业追加 `— 长作业 —` 与 `📌 学科（截止 YYYY-MM-DD）：内容`。无内容时 `今日暂无作业记录`。
+- **推送内容**（`buildDailyDigest`，4677–4691）：标题 `📚 我的班级 作业提醒（<date>）`，`<date>` = `memo.getEffectiveDate().date`（**可能是被覆盖的日期**）。每科一行 `【学科】<内容（HTML 转纯文本，按行 join '；'）>`；长作业追加 `— 长作业 —` 与 `📌 学科（截止 YYYY-MM-DD）：内容`。无内容时 `今日暂无作业记录`。
 - **定时器**（4781–4797）：每 **60 秒**检查一次：
   - 跨天（`lastBackupDay !== day`）→ `runBackup()`；
   - 推送：当前 `HH:MM` **精确等于** `cfg.time` 且 `lastPushKey !== day+' '+hhmm` → 发一次（`lastPushKey` 防重复）。

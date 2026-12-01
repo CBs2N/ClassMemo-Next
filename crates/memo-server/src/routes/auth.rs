@@ -361,9 +361,19 @@ pub async fn positions_route(
 
 /// `GET /api/meta`
 pub async fn meta(State(state): State<SharedState>) -> ApiResult<Response> {
+    // 班级标题由后台自定义（存在 settings.extra.classTitle），前端拿去显示侧边栏大标题。
+    let class_title = read_db(&state)
+        .settings
+        .extra
+        .get("classTitle")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default();
     Ok(Json(json!({
         "version": state.config.version,
         "subjects": positions::SUBJECTS,
+        "classTitle": class_title,
     }))
     .into_response())
 }

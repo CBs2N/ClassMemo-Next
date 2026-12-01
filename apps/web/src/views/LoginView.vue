@@ -6,10 +6,20 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
 import { safeRedirect } from '../router'
 import { useAuthStore } from '../stores/auth'
+import { useUiStore } from '../stores/ui'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const ui = useUiStore()
+
+// 班级标题由后台配置，未登录也能读（/api/meta 公开）
+async function loadClassTitle() {
+  try {
+    const meta = await api.get('/api/meta')
+    ui.classTitle = (meta?.classTitle || '').trim()
+  } catch { /* 取不到就用默认文案 */ }
+}
 
 // 'login' 登录表单；'setup' 首次登录设置
 const mode = ref('login')
@@ -90,6 +100,7 @@ async function submitSetup() {
 }
 
 onMounted(async () => {
+  void loadClassTitle()
   if (!auth.ready) await auth.fetchMe()
   if (auth.isLogin) {
     if (auth.user.firstLogin) enterSetup()
@@ -102,8 +113,8 @@ onMounted(async () => {
   <div class="login-wrap">
     <!-- 登录 -->
     <form v-if="mode === 'login'" class="login-card" @submit.prevent="submit">
-      <div class="mark">11</div>
-      <h1>高一11班 · 班级门户</h1>
+      <div class="mark">📒</div>
+      <h1>{{ ui.classTitle || '我的班级' }} · 班级门户</h1>
       <p class="sub">登录后使用全部功能</p>
 
       <label>

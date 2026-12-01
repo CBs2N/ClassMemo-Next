@@ -138,10 +138,10 @@ fn format_zh(t: chrono::NaiveDateTime) -> String {
     )
 }
 
-/// 按班级实际名单播种性别。
+/// 播种性别（仅用于本地开发时的示例数据）。
 ///
-/// 规则：班主任男，1~18 号女，19~46 号男；
-/// 47 号以上（含 99）不在名单里，**留空不猜** —— 猜错别人的性别比空着尴尬得多。
+/// 规则：**一律留空** —— 性别不该靠学号区间去猜，猜错别人的性别比空着尴尬得多。
+/// 正式名单里的性别由管理员在后台逐个填写。
 /// 只填没填过的，已经有值的不动。
 fn seed_gender(db: &mut Db) -> usize {
     let mut n = 0;
@@ -149,19 +149,11 @@ fn seed_gender(db: &mut Db) -> usize {
         if u.gender.as_deref().map(|s| !s.is_empty()).unwrap_or(false) {
             continue;
         }
+        // 只按职位填（班主任是明确身份）；学生性别一律留空，由管理员在后台逐个填写。
         if u.position.as_deref() == Some("班主任") {
             u.gender = Some("male".into());
             n += 1;
-            continue;
         }
-        let Ok(no) = u.student_id.parse::<i64>() else {
-            continue;
-        };
-        if !(1..=46).contains(&no) {
-            continue;
-        }
-        u.gender = Some(if no <= 18 { "female".into() } else { "male".into() });
-        n += 1;
     }
     n
 }
@@ -426,19 +418,20 @@ mod tests {
     }
 
     #[test]
-    fn seeds_gender_by_student_id() {
+    fn seeds_gender_only_for_known_position() {
+        // 学号不再用来猜性别：只有"班主任"这种职位是明确身份，其余一律留空。
         let mut db = Db::default();
         let mut a = user(1, "甲", "05");
         a.position = Some("班主任".into());
         db.users.push(a);
         db.users.push(user(2, "乙", "10"));
         db.users.push(user(3, "丙", "30"));
-        db.users.push(user(4, "丁", "99")); // 名单外，留空不猜
+        db.users.push(user(4, "丁", "99"));
         let n = seed_gender(&mut db);
-        assert_eq!(n, 3);
+        assert_eq!(n, 1);
         assert_eq!(db.users[0].gender.as_deref(), Some("male"));
-        assert_eq!(db.users[1].gender.as_deref(), Some("female"));
-        assert_eq!(db.users[2].gender.as_deref(), Some("male"));
+        assert_eq!(db.users[1].gender, None);
+        assert_eq!(db.users[2].gender, None);
         assert_eq!(db.users[3].gender, None);
     }
 

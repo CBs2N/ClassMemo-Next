@@ -19,6 +19,7 @@ export const useUiStore = defineStore('ui', {
     return {
       theme: THEMES.some((t) => t.key === saved) ? saved : 'glass',
       sidebarOpen: false, // 移动端抽屉
+      classTitle: '', // 班级标题（后台可改），空则用默认文案
       toasts: [], // {id, kind, text}
       confirmState: null, // {text, danger, resolve}
     }

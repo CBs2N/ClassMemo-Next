@@ -55,6 +55,8 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    // 旧版 Android WebView 可能不支持 ?. / ??，降到 es2018 统一转译
+    target: 'es2018',
     chunkSizeWarningLimit: 800,
     rollupOptions: {
       // 两个页面：主站 SPA + 桌面端课表悬浮窗（/float.html）。
