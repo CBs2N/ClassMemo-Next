@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="zh-CN"><body><script>
+fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'elec01', password: 'test1234' }) })
+  .then((response) => { if (!response.ok) throw new Error('login failed'); location.href = '/dino' })
+  .catch((error) => { document.body.textContent = error.message })
+</script></body></html>

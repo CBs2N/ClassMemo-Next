@@ -331,6 +331,19 @@ pub fn float_set_position(app: AppHandle, x: f64, y: f64) -> Result<(), String> 
     windows::set_float_position(&app, x, y)
 }
 
+/// 按增量移动浮窗：前端只传指针位移，Rust 在当前窗口位置上叠加并做边界钳制。
+/// 避免高 DPI / 多屏下 screenX 与窗口逻辑坐标换算不一致导致的抽搐。
+#[tauri::command]
+pub fn float_move_by(app: AppHandle, dx: f64, dy: f64) -> Result<(), String> {
+    if !dx.is_finite() || !dy.is_finite() || (dx == 0.0 && dy == 0.0) {
+        return Ok(());
+    }
+    let Some((x, y)) = windows::get_float_position(&app)? else {
+        return Ok(());
+    };
+    windows::set_float_position(&app, x + dx, y + dy)
+}
+
 #[tauri::command]
 pub fn float_resize(app: AppHandle, w: f64, h: f64) -> Result<(), String> {
     windows::resize_float(&app, w, h)

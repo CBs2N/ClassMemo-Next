@@ -103,7 +103,7 @@
           </div>
         </details>
 
-        <p v-if="false" class="text-muted mt-6 text-center text-sm">演示账号请联系管理员获取</p>
+        <p v-if="false" class="text-muted mt-6 text-center text-sm">本地演示账号：admin / ChangeMe123!</p>
         <p class="text-muted mt-6 text-center text-sm">没有账号？联系管理员开通</p>
       </div>
     </div>

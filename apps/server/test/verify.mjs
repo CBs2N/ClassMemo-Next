@@ -17,7 +17,7 @@ const dbPath = path.join(tmpDir, 'test.db');
 const port = Number(process.env.TEST_PORT || 3121);
 const base = `http://127.0.0.1:${port}/api`;
 
-const ADMIN_PASSWORD = 'DevPassword123!';
+const ADMIN_PASSWORD = 'ChangeMe123!';
 const env = {
   ...process.env,
   DB_PATH: dbPath,
@@ -164,7 +164,7 @@ async function main() {
   const studentRes = await fetch(`${base}/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'student', password: 'DevStudent123!' }),
+    body: JSON.stringify({ username: 'student', password: 'ChangeMe123!' }),
   });
   if (studentRes.ok) {
     const studentToken = (await studentRes.json()).token;

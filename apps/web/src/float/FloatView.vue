@@ -102,22 +102,27 @@ async function invokeSafe(cmd, args = {}) {
   }
 }
 
-function dragTarget(state) {
+// 增量位移：只把「这一帧指针移动了多少」交给 Rust，由 Rust 在当前窗口位置上叠加。
+// 不再依赖 screenX 与窗口逻辑坐标的绝对换算，避免多屏 / DPI 缩放下抽搐、不跟手。
+function dragDelta(state) {
   return {
-    x: state.origin.x + state.latestX - state.startX,
-    y: state.origin.y + state.latestY - state.startY,
+    dx: state.latestX - state.sentX,
+    dy: state.latestY - state.sentY,
   }
 }
 
 function queueDragFrame(state) {
-  if (dragState !== state || !state.origin || !state.dirty || state.movePromise || dragFrame) return
+  if (dragState !== state || !state.dirty || state.movePromise || dragFrame) return
   dragFrame = requestAnimationFrame(() => {
     dragFrame = 0
-    if (dragState !== state || !state.origin || !state.dirty || state.movePromise) return
+    if (dragState !== state || !state.dirty || state.movePromise) return
     state.dirty = false
-    const target = dragTarget(state)
-    // 同一时刻最多一个 set_position，完成后只发送指针的最新位置。
-    state.movePromise = invokeSafe('float_set_position', target).finally(() => {
+    const delta = dragDelta(state)
+    if (Math.abs(delta.dx) < 0.5 && Math.abs(delta.dy) < 0.5) return
+    state.sentX = state.latestX
+    state.sentY = state.latestY
+    // 同一时刻最多一个 move_by，完成后只发送指针的最新位移。
+    state.movePromise = invokeSafe('float_move_by', delta).finally(() => {
       state.movePromise = null
       queueDragFrame(state)
     })
@@ -125,9 +130,6 @@ function queueDragFrame(state) {
 }
 
 async function onCardPointerDown(event) {
-  // Tauri 里交给原生窗口拖动（data-tauri-drag-region）：原生层直接跟随指针，
-  // 没有 IPC 往返与坐标二次换算，触屏上不会抽搐/滞后。浏览器预览仍走下面的 JS 拖动。
-  if (hasIpc()) return
   if (
     dragging || event.isPrimary === false || event.button !== 0 ||
     event.target.closest?.('button, .ctx-menu, .pill, [data-no-drag]')
@@ -144,7 +146,8 @@ async function onCardPointerDown(event) {
     startY: event.screenY,
     latestX: event.screenX,
     latestY: event.screenY,
-    origin: null,
+    sentX: event.screenX,
+    sentY: event.screenY,
     dirty: false,
     moved: false,
     movePromise: null,
@@ -152,22 +155,6 @@ async function onCardPointerDown(event) {
   dragState = state
   dragging = true
   try { state.element.setPointerCapture(event.pointerId) } catch { /* 捕获失败仍由窗口级取消兜底 */ }
-  let startTimer = setTimeout(() => finishDragging(), 1200)
-  try {
-    const position = await invokeSafe('float_get_position')
-    const origin = Array.isArray(position)
-      ? { x: Number(position[0]), y: Number(position[1]) }
-      : { x: Number(position?.x), y: Number(position?.y) }
-    if (dragState === state && Number.isFinite(origin.x) && Number.isFinite(origin.y)) {
-      state.origin = origin
-      // 手指刚按下时不要回写一次原位置；触控微小抖动会造成窗口重影。
-      if (state.dirty) queueDragFrame(state)
-    } else {
-      await finishDragging()
-    }
-  } finally {
-    clearTimeout(startTimer)
-  }
 }
 
 function onCardPointerMove(event) {
@@ -198,10 +185,13 @@ async function finishDragging() {
     }
   } catch { /* 浏览器可能已自动释放 */ }
   try {
-    // 等最后一帧 IPC 落地后再补发 pointerup 的最终坐标，避免旧请求覆盖新位置。
+    // 等最后一帧 IPC 落地后再补发剩余位移，避免旧请求覆盖新位置。
     if (state.movePromise) await state.movePromise
-    if (state.origin && state.dirty) {
-      await invokeSafe('float_set_position', dragTarget(state))
+    if (state.dirty) {
+      const delta = dragDelta(state)
+      if (Math.abs(delta.dx) >= 0.5 || Math.abs(delta.dy) >= 0.5) {
+        await invokeSafe('float_move_by', delta)
+      }
     }
   } finally {
     // 必须先解除 dragging，再量卡片；任何取消/失焦路径都不能永久冻结 resize。
@@ -776,7 +766,6 @@ onBeforeUnmount(() => {
     <div
       ref="cardEl"
       class="card"
-      data-tauri-drag-region
       :class="`m-${mode}`"
       :style="{ '--accent': accent, width: CARD_WIDTH[mode] + 'px', opacity: floatOpacity }"
       @pointerdown="onCardPointerDown"

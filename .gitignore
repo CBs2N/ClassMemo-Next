@@ -55,13 +55,3 @@ apps/server/data/
 *.bak
 *.bak2
 *.bak-*
-# 本地密钥 / 签名 / 个人数据（绝不上库）
-keystore.properties
-*.jks
-*.keystore
-.jwt-secret
-.jwt-refresh-secret
-apps/server/data/
-local.properties
-public/qr/
-docs/部署记录-*.md

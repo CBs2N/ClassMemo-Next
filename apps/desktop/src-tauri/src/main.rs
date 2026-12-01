@@ -44,6 +44,7 @@ pub fn run() {
             commands::float_focus_show,
             commands::float_get_position,
             commands::float_set_position,
+            commands::float_move_by,
             commands::float_resize,
             commands::float_open_platform,
             commands::float_open_settings,
