@@ -55,3 +55,21 @@ apps/server/data/
 *.bak
 *.bak2
 *.bak-*
+# 构建产物目录（Rust target / 本地临时文件）
+/target/
+
+# 不进版本库：本地工具产物、历史归档与真实数据
+/.codeartsdoer/
+/.resultverify/
+/旧版归档_在线平台/
+/memory/
+/deploy/
+/target/
+docs/部署记录-*.md
+docs/data-model.md
+docs/浮窗*.md
+apps/web/public/qr/
+apps/android/keystore.properties
+apps/android/keystore/
+apps/server/data/
+*.jks

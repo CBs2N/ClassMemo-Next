@@ -52,6 +52,8 @@ export const n = Vue.normalizeClass
 export const o = Vue.onMounted
 export const p = Vue.effectScope
 export const q = Vue.provide
+// 子组件要从父组件取回调时必须用 inject；provide 返回 undefined，误用会报 "X is not a function"
+export const q0 = Vue.inject
 export const r = Vue.ref
 export const s = Vue.hasInjectionContext
 export const t = Vue.toDisplayString
