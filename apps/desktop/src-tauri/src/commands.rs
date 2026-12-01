@@ -98,6 +98,45 @@ pub fn install_client_update(path: String) -> Result<(), String> {
     client_update::install(&path)
 }
 
+/// 下载新版安装包到「下载」文件夹 → 呼出安装器 → 退出本程序。
+///
+/// `url` 给了就直接下这个包（下载页点“下载”时用）；
+/// 不给就走服务端版本比对下载。返回安装包最终路径。
+#[tauri::command]
+pub async fn client_download_and_install(
+    app: AppHandle,
+    url: Option<String>,
+) -> Result<String, String> {
+    let handle = app.clone();
+    let target = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let url = url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+        let path = match url {
+            Some(u) => client_update::download_to_downloads(&handle, &u)?,
+            None => {
+                let status = client_update::check_and_download(&handle, true)?;
+                if !status.downloaded {
+                    return Err(format!(
+                        "没有可安装的新版本（服务端最新 {}）",
+                        status.latest
+                    ));
+                }
+                client_update::copy_to_downloads(std::path::Path::new(&status.path))?
+            }
+        };
+        client_update::install(&path.to_string_lossy())?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("下载任务失败：{e}"))??;
+
+    // 先让安装器起来，再退出本程序；否则安装器会提示“程序正在运行”。
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        app.exit(0);
+    });
+    Ok(target)
+}
+
 #[tauri::command]
 pub fn set_auto_check(
     app: AppHandle,

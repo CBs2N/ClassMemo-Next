@@ -20,6 +20,8 @@
   height: 22px;
   vertical-align: middle;
   margin-right: 4px;
+  /* 这些头像常放在 inline 的作者名里，用 block 会独占一行把名字挤到下一行 */
+  display: inline-block;
 }
 .dm-avatar {
   width: 28px;

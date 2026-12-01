@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import AppLayout from './layouts/AppLayout.vue'
 import ToastHost from './components/ToastHost.vue'
@@ -9,6 +9,7 @@ import { useUnreadStore } from './stores/unread'
 import { connectWs, disconnectWs, onWs } from './ws'
 import { invalidateMemoCache } from './views/home/homeData'
 import { api } from './api/client'
+import { isTauri, invokeSafe } from './api/tauri'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -104,6 +105,42 @@ async function loadClassTitle() {
   } catch { /* 取不到就用默认文案 */ }
 }
 
+// ---- 桌面端（客户端程序）自动更新 ----
+// 桌面端主窗口就是网页，所以新版提示要在这里弹；点下载页的安装包链接时，
+// 改成「下载到下载文件夹 → 呼出安装器 → 退出本程序」，而不是浏览器直接下载。
+const clientUpdate = ref(null)
+const updating = ref(false)
+
+async function checkDesktopUpdate() {
+  if (!isTauri()) return
+  const st = await invokeSafe('check_client_update', { force: false })
+  if (st && st.hasUpdate) {
+    clientUpdate.value = st
+    ui.toast(`发现新版本 ${st.latest}`, 'info')
+  }
+}
+
+async function installDesktopUpdate(url) {
+  if (updating.value) return
+  updating.value = true
+  ui.toast('正在下载新版本，请稍候…', 'info')
+  const path = await invokeSafe('client_download_and_install', { url: url || null })
+  updating.value = false
+  if (path) ui.toast('新版本已下载，正在启动安装程序…', 'ok')
+  else ui.toast('下载失败，请到下载页手动下载', 'err')
+}
+
+function onDocClick(event) {
+  if (!isTauri()) return
+  const link = event.target?.closest?.('a[href]')
+  if (!link) return
+  const href = link.getAttribute('href') || ''
+  if (!/\.exe(\?|#|$)/i.test(href)) return
+  event.preventDefault()
+  event.stopPropagation()
+  void installDesktopUpdate(href)
+}
+
 // 登录后建立 WebSocket 广播连接，登出后断开
 watch(
   () => auth.isLogin,
@@ -141,8 +178,11 @@ onMounted(() => {
   onScroll()
   startPerfProbe()
   void loadClassTitle()
+  document.addEventListener('click', onDocClick, true)
+  void checkDesktopUpdate()
 })
 onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick, true)
   window.removeEventListener('error', onWindowError)
   window.removeEventListener('unhandledrejection', onWindowRejection)
   window.removeEventListener('scroll', onScroll)
@@ -158,5 +198,32 @@ onBeforeUnmount(() => {
 <template>
   <router-view v-if="bare" />
   <AppLayout v-else />
+  <!-- 桌面端发现新版：常驻提示条，toast 一闪而过太容易被漏掉 -->
+  <div v-if="clientUpdate?.hasUpdate" class="update-bar">
+    <span>发现新版本 {{ clientUpdate.latest }}</span>
+    <button class="btn primary sm" :disabled="updating" @click="installDesktopUpdate()">
+      {{ updating ? '下载中…' : '立即下载并安装' }}
+    </button>
+    <button class="btn ghost sm" @click="clientUpdate = null">稍后</button>
+  </div>
   <ToastHost />
 </template>
+
+<style scoped>
+.update-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 320;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--panel-solid);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+}
+</style>

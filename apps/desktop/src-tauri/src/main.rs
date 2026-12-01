@@ -27,6 +27,7 @@ pub fn run() {
             commands::check_web_update,
             commands::check_client_update,
             commands::install_client_update,
+            commands::client_download_and_install,
             commands::set_auto_check,
             commands::set_auto_float,
             commands::set_server_base,

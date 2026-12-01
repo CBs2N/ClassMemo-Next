@@ -145,6 +145,55 @@ pub fn install(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 用户「下载」文件夹：优先读系统已知文件夹，兜底用 %USERPROFILE%\Downloads。
+pub fn downloads_dir() -> Result<PathBuf, String> {
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let dir = PathBuf::from(profile).join("Downloads");
+        if dir.is_dir() {
+            return Ok(dir);
+        }
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return Ok(dir);
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let dir = PathBuf::from(home).join("Downloads");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return Ok(dir);
+        }
+    }
+    Err("找不到下载文件夹".to_string())
+}
+
+/// 把安装包复制到用户「下载」文件夹，返回最终路径。
+pub fn copy_to_downloads(src: &std::path::Path) -> Result<PathBuf, String> {
+    let dir = downloads_dir()?;
+    let name = src
+        .file_name()
+        .ok_or_else(|| "安装包没有文件名".to_string())?;
+    let dst = dir.join(name);
+    std::fs::copy(src, &dst).map_err(|e| format!("复制到下载文件夹失败：{e}"))?;
+    Ok(dst)
+}
+
+/// 直接下载指定安装包到「下载」文件夹，返回最终路径。
+pub fn download_to_downloads(app: &AppHandle, url: &str) -> Result<PathBuf, String> {
+    let dir = updates_dir().ok_or_else(|| "找不到本机更新目录".to_string())?;
+    let tmp = dir.join("ClassMemo-Setup-downloading.exe");
+    let response = ureq::get(url)
+        .call()
+        .map_err(|e| format!("下载安装包失败：{e}"))?;
+    {
+        let mut file = File::create(&tmp).map_err(|e| format!("创建安装包失败：{e}"))?;
+        io::copy(&mut response.into_reader(), &mut file)
+            .map_err(|e| format!("写入安装包失败：{e}"))?;
+    }
+    let dst = copy_to_downloads(&tmp)?;
+    let _ = std::fs::remove_file(&tmp);
+    logging::debug_log(app, &format!("安装包已下载到 {}", dst.display()));
+    Ok(dst)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

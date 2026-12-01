@@ -126,11 +126,11 @@ pub async fn csrf_guard(req: Request, next: Next) -> Response {
     }
 
     // 没有来源头 = 非浏览器客户端，没法做 CSRF，放行
-    let Some(origin) = request_origin(&req) else {
+    let Some((scheme, origin)) = request_origin(&req) else {
         return next.run(req).await;
     };
     let same_origin = match request_host(&req) {
-        Some(host) => normalize_authority(&host) == origin,
+        Some(host) => same_site(&host, &origin, &scheme),
         // 取不到 Host（HTTP/1.1 不该出现）→ 宁可信其有，拒绝
         None => false,
     };
@@ -162,7 +162,7 @@ fn request_host(req: &Request) -> Option<String> {
 }
 
 /// 请求来源的 `host[:port]`：`Origin` 优先，其次 `Referer` 的 `scheme://host` 段
-fn request_origin(req: &Request) -> Option<String> {
+fn request_origin(req: &Request) -> Option<(String, String)> {
     if let Some(o) = req
         .headers()
         .get(header::ORIGIN)
@@ -171,7 +171,7 @@ fn request_origin(req: &Request) -> Option<String> {
         let o = o.trim();
         // `Origin: null`（sandbox iframe / 某些重定向）没有可比对的 host
         if !o.is_empty() && !o.eq_ignore_ascii_case("null") {
-            return origin_host(o);
+            return origin_parts(o);
         }
     }
     let r = req
@@ -182,7 +182,46 @@ fn request_origin(req: &Request) -> Option<String> {
     if r.is_empty() {
         return None;
     }
-    origin_host(r)
+    origin_parts(r)
+}
+
+/// 同源判断：主机名必须一致；端口按来源 scheme 的默认端口归一。
+///
+/// 反向代理常把 Host 改写成 `域名:443`，而浏览器 Origin 里不带默认端口，
+/// 直接比字符串会把正常请求误判成跨站，这里做端口归一再比。
+fn same_site(host: &str, origin: &str, scheme: &str) -> bool {
+    if host.trim().eq_ignore_ascii_case(origin.trim()) {
+        return true;
+    }
+    let split = |s: &str| -> Option<(String, Option<u16>)> {
+        let s = s.trim().to_ascii_lowercase();
+        if s.is_empty() {
+            return None;
+        }
+        if let Some((h, p)) = s.rsplit_once(':') {
+            if let Ok(port) = p.parse::<u16>() {
+                return Some((h.trim_matches(['[', ']']).to_string(), Some(port)));
+            }
+        }
+        Some((s.trim_matches(['[', ']']).to_string(), None))
+    };
+    let (hn, hp) = match split(host) {
+        Some(v) => v,
+        None => return false,
+    };
+    let (on, op) = match split(origin) {
+        Some(v) => v,
+        None => return false,
+    };
+    if hn != on {
+        return false;
+    }
+    let default_port: u16 = if scheme.eq_ignore_ascii_case("https") {
+        443
+    } else {
+        80
+    };
+    hp.unwrap_or(default_port) == op.unwrap_or(default_port)
 }
 
 /// 微信内置浏览器的 User-Agent 标记
@@ -200,6 +239,20 @@ fn is_wechat_shell_origin(origin: &str) -> bool {
         origin,
         "servicewechat.com" | "weixin.qq.com" | "wx.qq.com" | "wechat.com"
     )
+}
+
+/// 从 `scheme://host[:port]/path` 里取出 (scheme, host[:port])
+fn origin_parts(url: &str) -> Option<(String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?.trim();
+    let authority = authority.rsplit('@').next()?.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    Some((
+        scheme.to_ascii_lowercase(),
+        normalize_authority(authority),
+    ))
 }
 
 /// 从 `scheme://host[:port]/path` 里取出 `host[:port]`（scheme 不参与比较）
@@ -278,6 +331,18 @@ mod tests {
     fn no_store_paths_use_prefix_match() {
         assert!(NO_STORE_PATHS.iter().any(|p| "/api/messages/abc".starts_with(p)));
         assert!(NO_STORE_PATHS.iter().any(|p| "/api/wall/1".starts_with(p)));
+    }
+
+    #[test]
+    fn same_site_ignores_default_port() {
+        // 反代把 Host 写成 域名:443，浏览器 Origin 不带端口 —— 应算同源
+        assert!(same_site("example.com:443", "example.com", "https"));
+        assert!(same_site("example.com", "example.com", "https"));
+        assert!(same_site("example.com:3000", "example.com:3000", "http"));
+        // 主机名不同 → 跨站
+        assert!(!same_site("evil.com", "example.com", "https"));
+        // 端口不同 → 跨站
+        assert!(!same_site("example.com:3000", "example.com", "https"));
     }
 
     #[test]

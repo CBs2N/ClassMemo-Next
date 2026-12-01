@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "classmemo-desktop"
-version = "3.6.22"
+version = "3.6.26"
 dependencies = [
  "chrono",
  "serde",
