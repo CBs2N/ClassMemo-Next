@@ -1,6 +1,6 @@
 # 🎓 ClassMemo Next — 班级门户（重构版）
 
-由旧版 `Memo_App_Web` 完全重构的班级协作平台。后端由 Node.js 迁移到 **Rust (Axum)**，前端由原生 HTML/JS 迁移到 **Vue 3**，并新增 **Windows 桌面端（Tauri 2）** 与 **Android 客户端**。三端共享同一套账号与实时数据。
+由旧版 [Memo_App_Web](https://github.com/CBs2N/Memo_App_Web) 完全重构的班级协作平台。后端由 Node.js 迁移到 **Rust (Axum)**，前端由原生 HTML/JS 迁移到 **Vue 3**，并新增 **Windows 桌面端（Tauri 2）** 与 **Android 客户端**。三端共享同一套账号与实时数据。
 
 > 旧版源码归档：[Memo_App_Web](https://github.com/CBs2N/Memo_App_Web)
 
@@ -74,9 +74,11 @@ pnpm build:web
 # 后端
 cargo build --release
 
-# 桌面端：先装 NSIS，再用仓库内 build-desktop.ps1
-# Android：先装 JDK 17 + Android SDK 35，再用 scripts/build-android.ps1
+# Windows: 先装 NSIS，再执行 apps/desktop/build-desktop.ps1
+# Android: 先装 JDK 17 + Android SDK 35，再执行 scripts/build-android.ps1
 ```
+
+构建脚本：[build-desktop.ps1](apps/desktop/build-desktop.ps1) · [build-android.ps1](scripts/build-android.ps1)
 
 ## ⚙️ 配置
 
@@ -94,8 +96,8 @@ cargo build --release
 
 ## 📄 许可
 
-见仓库根目录 `LICENSE`（创建仓库时按选定协议生成）。
+许可见 [LICENSE](LICENSE)。
 
 ## 🙏 致谢
 
-Dino 小游戏像素素材来自 Chromium 开源项目，详见 `apps/web/public/licenses/chromium-dino.txt`。
+Dino 小游戏像素素材来自 Chromium 开源项目，详见 [apps/web/public/licenses/chromium-dino.txt](apps/web/public/licenses/chromium-dino.txt)。
