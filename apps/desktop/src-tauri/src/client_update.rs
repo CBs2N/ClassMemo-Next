@@ -222,7 +222,18 @@ pub fn open_downloads_folder() -> Result<(), String> {
 /// 直接下载指定安装包到「下载」文件夹，返回最终路径。
 pub fn download_to_downloads(app: &AppHandle, url: &str) -> Result<PathBuf, String> {
     let dir = updates_dir().ok_or_else(|| "找不到本机更新目录".to_string())?;
-    let tmp = dir.join("ClassMemo-Setup-downloading.exe");
+    // 保留服务端的版本化文件名，用户在下拉文件夹里能直接看出装的是哪一版。
+    let raw_name = url
+        .split(['?', '#'])
+        .next()
+        .and_then(|part| part.rsplit('/').next())
+        .filter(|name| name.to_ascii_lowercase().ends_with(".exe"))
+        .unwrap_or("ClassMemo-Setup-downloading.exe");
+    let file_name = std::path::Path::new(raw_name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("ClassMemo-Setup-downloading.exe");
+    let tmp = dir.join(file_name);
     let response = ureq::get(url)
         .call()
         .map_err(|e| format!("下载安装包失败：{e}"))?;
