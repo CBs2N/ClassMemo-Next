@@ -24,7 +24,11 @@ const GRAVITY = 2600
 const JUMP = -900
 const BASE_SPEED = 480
 const MAX_SPEED = 2400
-const ACCELERATION = 34
+// 前 2000 分几乎不加速（只从 480 缓慢到 500），2000~2500 分开始有明显感觉，
+// 5200 分后才到最高速。对齐 Google Dino 的「前期慢、后期才真正提速」。
+const SPEED_RAMP_START = 2000
+const SPEED_RAMP_END = 5200
+const RAMP_BASE_SPEED = 500
 const RENDER_SCALE = 2
 const GROUND_PATTERN_W = 1200
 
@@ -205,6 +209,16 @@ function endGame() {
   void submitScore()
 }
 
+// 速度只跟分数走：2000 分前几乎不变，2000 分后才开始明显加速。
+function speedForScore(value) {
+  if (value <= SPEED_RAMP_START) {
+    return BASE_SPEED + (value / SPEED_RAMP_START) * (RAMP_BASE_SPEED - BASE_SPEED)
+  }
+  const t = Math.min(1, (value - SPEED_RAMP_START) / (SPEED_RAMP_END - SPEED_RAMP_START))
+  // 1.8 次方：2500 分附近只有轻微提升，3500 分后才明显变快。
+  return RAMP_BASE_SPEED + (MAX_SPEED - RAMP_BASE_SPEED) * Math.pow(t, 1.8)
+}
+
 // 0 = 开局，1 = 最高速。后段障碍密度、组合和间距都按这个值递进。
 function difficulty() {
   return Math.min(1, Math.max(0, (speed.value - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)))
@@ -264,10 +278,12 @@ function frame(now) {
   const dt = Math.min(0.034, Math.max(0, (now - lastTime) / 1000))
   lastTime = now
   elapsed += dt
-  speed.value = Math.min(MAX_SPEED, speed.value + ACCELERATION * dt)
   distance += speed.value * dt
   // 分数增速降到原来的 0.6 倍（原分母 10 → 16.7），翼龙仍按 700 分触发。
   score.value = Math.floor(distance / 16.7)
+  // 速度按分数曲线平滑跟随；不再用固定加速度，避免开局几十秒就冲到高速。
+  const targetSpeed = speedForScore(score.value)
+  speed.value += (targetSpeed - speed.value) * Math.min(1, dt * 2.5)
   groundOffset = (groundOffset + speed.value * dt) % GROUND_PATTERN_W
 
   dino.vy += GRAVITY * dt

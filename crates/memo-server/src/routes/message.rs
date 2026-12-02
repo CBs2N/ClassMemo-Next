@@ -602,7 +602,7 @@ pub async fn thread(
          * 真名只能通过 POST /reveal 单独换，这里绝不顺手带出去。
          * canReveal 只是告诉前端"可以显示那个按钮"，不含任何身份信息。 */
         let can_reveal = anon_to_me && has_position(&user, "电教委员") && other.is_some();
-        let other_name = if anon_to_me {
+        let other_name = if first.anonymous || anon_to_me {
             "匿名同学".to_string()
         } else {
             match &other {
@@ -626,7 +626,7 @@ pub async fn thread(
         let plain = decrypt_message(&state, m)?;
         let avatar = if m.from == user.id {
             avatar_url(&user)
-        } else if anon_to_me {
+        } else if anonymous || anon_to_me {
             // 匿名会话里不能把对方头像漏出去
             String::new()
         } else {
@@ -652,7 +652,7 @@ pub async fn thread(
         "blocked": blocked,
         "blockedMe": blocked_me,
         "otherName": other_name,
-        "otherAvatar": if anon_to_me { String::new() } else { other.as_ref().map(avatar_url).unwrap_or_default() },
+        "otherAvatar": if anonymous || anon_to_me { String::new() } else { other.as_ref().map(avatar_url).unwrap_or_default() },
         "canReveal": can_reveal,
         "messages": list,
     }))
