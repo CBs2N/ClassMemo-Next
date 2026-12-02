@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "platform-remote",
+  "description": "主窗口加载线上班级平台时，仅授权自动更新所需的两个命令。",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["https://*:*", "http://*:*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-check-client-update",
+    "allow-client-download-and-install",
+    "allow-client-download-only",
+    "allow-client-open-downloads"
+  ]
+}

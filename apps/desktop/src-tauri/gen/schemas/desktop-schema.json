@@ -183,10 +183,34 @@
           "markdownDescription": "退出桌面端"
         },
         {
+          "description": "从网页检查桌面客户端更新",
+          "type": "string",
+          "const": "allow-check-client-update",
+          "markdownDescription": "从网页检查桌面客户端更新"
+        },
+        {
           "description": "检查网页端更新",
           "type": "string",
           "const": "allow-check-web-update",
           "markdownDescription": "检查网页端更新"
+        },
+        {
+          "description": "下载并拉起桌面客户端安装器",
+          "type": "string",
+          "const": "allow-client-download-and-install",
+          "markdownDescription": "下载并拉起桌面客户端安装器"
+        },
+        {
+          "description": "只下载桌面客户端安装包到下载文件夹",
+          "type": "string",
+          "const": "allow-client-download-only",
+          "markdownDescription": "只下载桌面客户端安装包到下载文件夹"
+        },
+        {
+          "description": "打开系统下载文件夹",
+          "type": "string",
+          "const": "allow-client-open-downloads",
+          "markdownDescription": "打开系统下载文件夹"
         },
         {
           "description": "专注模式下请求显示悬浮窗",
@@ -205,6 +229,12 @@
           "type": "string",
           "const": "allow-float-hide",
           "markdownDescription": "隐藏课表悬浮窗到托盘"
+        },
+        {
+          "description": "按指针增量拖动课表悬浮窗",
+          "type": "string",
+          "const": "allow-float-move-by",
+          "markdownDescription": "按指针增量拖动课表悬浮窗"
         },
         {
           "description": "从悬浮窗打开班级平台",

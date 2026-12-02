@@ -137,6 +137,24 @@ pub async fn client_download_and_install(
     Ok(target)
 }
 
+/// 只下载新版安装包到「下载」文件夹，不启动安装器、不退出。
+/// 自动安装失败时前端用它兜底，避免“下载页点了没反应”。
+#[tauri::command]
+pub async fn client_download_only(app: AppHandle, url: Option<String>) -> Result<String, String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client_update::download_only(&handle, url).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("下载任务失败：{e}"))?
+}
+
+/// 打开系统「下载」文件夹。
+#[tauri::command]
+pub fn client_open_downloads() -> Result<(), String> {
+    client_update::open_downloads_folder()
+}
+
 #[tauri::command]
 pub fn set_auto_check(
     app: AppHandle,

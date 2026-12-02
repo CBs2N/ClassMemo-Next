@@ -65,6 +65,8 @@ static FLOAT_MANUALLY_HIDDEN: AtomicBool = AtomicBool::new(false);
 static FLOAT_CREATE_LOCK: Mutex<()> = Mutex::new(());
 /// 只记录本进程主动导航主窗口的结果，避免在 UI 线程同步查询 WebView URL。
 static MAIN_ON_PLATFORM: AtomicBool = AtomicBool::new(false);
+/// 真正退出程序时放行主窗口 close，避免「关闭窗口 = 隐藏」把退出流程卡住。
+static APP_QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// 三种显示档位对应的窗口尺寸初值（与前端 FloatView 的 MODE_SIZE 一致；
 /// 挂载后前端会用 float_resize 按内容实测高度校准，这里只负责避免首帧闪烁）
@@ -181,6 +183,25 @@ pub fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .ok_or_else(|| "找不到主窗口".to_string())
 }
 
+/// 关闭主窗口只隐藏，不销毁。
+/// 销毁后托盘「打开班级平台」和双击快捷方式都拿不到窗口，只能整个退出重开；
+/// 隐藏则保留 WebView 会话（登录态）和全部窗口状态，随时可以 show 回来。
+pub fn guard_main_window(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(MAIN) else {
+        return;
+    };
+    let hide_on_close = win.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if APP_QUITTING.load(Ordering::Acquire) {
+                return;
+            }
+            api.prevent_close();
+            let _ = hide_on_close.hide();
+        }
+    });
+}
+
 /// 主窗口当前是否停在班级平台（而不是本地设置页）——决定要不要刷新网页
 pub fn main_window_on_platform(_app: &AppHandle, _base: &str) -> bool {
     MAIN_ON_PLATFORM.load(Ordering::Acquire)
@@ -272,6 +293,7 @@ pub fn save_config(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn quit(app: &AppHandle) {
+    APP_QUITTING.store(true, Ordering::Release);
     if let Err(e) = save_config(app) {
         logging::debug_log(app, &format!("退出时保存悬浮窗位置失败：{e}"));
     }

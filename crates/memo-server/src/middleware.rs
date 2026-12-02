@@ -255,11 +255,12 @@ fn origin_parts(url: &str) -> Option<(String, String)> {
     ))
 }
 
-/// 从 `scheme://host[:port]/path` 里取出 `host[:port]`（scheme 不参与比较）
+/// 从 `scheme://host[:port]/path` 里取出 `host[:port]`（scheme 不参与比较）。
+/// 生产代码走 `origin_parts`；这里保留给单元测试验证 authority 归一。
+#[cfg(test)]
 fn origin_host(url: &str) -> Option<String> {
     let rest = url.split_once("://")?.1;
     let authority = rest.split(['/', '?', '#']).next()?.trim();
-    // 去掉 userinfo（`user:pass@host`）
     let authority = authority.rsplit('@').next()?.trim();
     if authority.is_empty() {
         return None;

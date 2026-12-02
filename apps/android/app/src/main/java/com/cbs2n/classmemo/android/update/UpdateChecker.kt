@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import java.io.File
 import com.cbs2n.classmemo.android.R
 import com.cbs2n.classmemo.android.core.AppConfig
@@ -54,7 +55,9 @@ class UpdateChecker(
                     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
                 } catch (_: Exception) { "" }
                 if (latest.isEmpty() || apkUrl.isEmpty() || !newer(latest, current)) return@execute
-                post { download(apkUrl, latest) }
+                val absolute = resolveApkUrl(apkUrl)
+                if (absolute.isEmpty()) return@execute
+                post { download(absolute, latest) }
             } catch (_: Exception) {
                 // 离线 / 服务端不可达时静默跳过，不影响正常使用
             }
@@ -68,7 +71,8 @@ class UpdateChecker(
             fileName,
         )
         if (target.exists() && target.length() > 1024) {
-            post { Toast.makeText(context, "新版 $version 已下载，请在下载目录安装", Toast.LENGTH_LONG).show() }
+            // 之前已经下好过：直接拉起安装器，不再让用户自己去文件管理器找。
+            post { launchInstaller(Uri.fromFile(target), version, fromDownloadManager = false) }
             return
         }
         val uri = Uri.parse(apkUrl)
@@ -89,6 +93,59 @@ class UpdateChecker(
             post { Toast.makeText(context, "正在下载客户端新版 $version", Toast.LENGTH_LONG).show() }
         } catch (_: Exception) {
             // 下载失败不影响当前版本使用
+        }
+    }
+
+    /** android.json 里的 url 可能是相对路径；DownloadManager 只接受完整 http(s) 地址。 */
+    private fun resolveApkUrl(raw: String): String {
+        val url = raw.trim()
+        if (url.startsWith("http://") || url.startsWith("https://")) return url
+        val base = config.homeUrl.trimEnd('/')
+        return if (url.startsWith("/")) base + url else "$base/$url"
+    }
+
+    /** 拉起系统安装器；文件走 FileProvider，避免 Android 7+ 的 FileUriExposedException。 */
+    private fun launchInstaller(uri: Uri, version: String, fromDownloadManager: Boolean) {
+        // Android 8+ 需要用户先允许「安装未知应用」
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            Toast.makeText(context, "请在系统设置里允许本应用安装未知应用", Toast.LENGTH_LONG).show()
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                        .setData(Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            } catch (_: Exception) {
+                // 打不开设置页也只能让用户手动安装
+            }
+            return
+        }
+        val apk = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "ClassMemo-Android-$version.apk",
+        )
+        val installUri = if (fromDownloadManager) {
+            uri
+        } else {
+            try {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
+            } catch (_: Exception) {
+                Toast.makeText(context, "安装包路径不可用，请重新下载", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
+        val install = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(installUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(install)
+            Toast.makeText(context, "正在启动安装程序…", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(context, "无法自动打开安装器，请到下载目录手动安装", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -113,33 +170,7 @@ class UpdateChecker(
                     Toast.makeText(ctx, "安装包不完整，请重新下载", Toast.LENGTH_LONG).show()
                     return
                 }
-                // Android 8+ 需要用户先允许「安装未知应用」
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    !ctx.packageManager.canRequestPackageInstalls()
-                ) {
-                    Toast.makeText(ctx, "请在系统设置里允许本应用安装未知应用", Toast.LENGTH_LONG).show()
-                    try {
-                        ctx.startActivity(
-                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
-                                .setData(Uri.parse("package:${ctx.packageName}"))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    } catch (_: Exception) {
-                        // 打不开设置页也只能让用户手动安装
-                    }
-                    return
-                }
-                val install = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                try {
-                    ctx.startActivity(install)
-                    Toast.makeText(ctx, "正在启动安装程序…", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(ctx, "无法自动打开安装器，请到下载目录手动安装", Toast.LENGTH_LONG).show()
-                }
+                launchInstaller(uri, version, fromDownloadManager = true)
             }
         }
         receiver = r

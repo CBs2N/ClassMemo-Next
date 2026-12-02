@@ -201,11 +201,15 @@ class WebAppController(
             setAcceptThirdPartyCookies(webView, false)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            WebView.startSafeBrowsing(appContext) { success ->
-                if (!success) Log.w(TAG, "WebView Safe Browsing 初始化失败")
-            }
+            // 部分国产 ROM / 旧 WebView 在首次初始化 Safe Browsing 时会抛异常，
+            // 不能让这一个可选能力把整个 App 带崩。
+            runCatching {
+                WebView.startSafeBrowsing(appContext) { success ->
+                    if (!success) Log.w(TAG, "WebView Safe Browsing 初始化失败")
+                }
+            }.onFailure { Log.w(TAG, "Safe Browsing 不可用", it) }
         }
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        runCatching { WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG) }
     }
 
     private inner class ScrollStateBridge {

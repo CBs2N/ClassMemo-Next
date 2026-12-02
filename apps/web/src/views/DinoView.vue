@@ -43,6 +43,7 @@ const submitFailed = ref(false)
 const loadError = ref('')
 const showAll = ref(false)
 const isFullscreen = ref(false)
+const immersive = ref(false)
 const coarsePointer = ref(false)
 
 let ctx = null
@@ -204,9 +205,27 @@ function endGame() {
   void submitScore()
 }
 
+// 0 = 开局，1 = 最高速。后段障碍密度、组合和间距都按这个值递进。
+function difficulty() {
+  return Math.min(1, Math.max(0, (speed.value - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)))
+}
+
+function pushCactus(x, large) {
+  const h = large ? 100 : 70
+  obstacles.push({
+    type: large ? 'cactus-large' : 'cactus-small',
+    x,
+    y: GROUND - h,
+    w: large ? 50 : 34,
+    h,
+  })
+  return large ? 50 : 34
+}
+
 function spawnObstacle() {
-  // 原版翼龙 700 分后才出现；按分数判定而不是速度。
-  if (score.value >= 700 && Math.random() < 0.22) {
+  const late = difficulty()
+  // 原版翼龙 700 分后才出现；后段提高概率，并混入高低两种高度。
+  if (score.value >= 700 && Math.random() < 0.2 + late * 0.18) {
     obstacles.push({
       type: 'bird',
       x: W + 60,
@@ -216,15 +235,19 @@ function spawnObstacle() {
     })
     return
   }
-  const large = Math.random() < 0.42
-  const h = large ? 100 : 70
-  obstacles.push({
-    type: large ? 'cactus-large' : 'cactus-small',
-    x: W + 60,
-    y: GROUND - h,
-    w: large ? 50 : 34,
-    h,
-  })
+
+  // 后段随机出 2~3 连仙人掌：不是固定节奏，连续无脑跳会撞上组合障碍。
+  let count = 1
+  if (score.value > 450 && Math.random() < 0.24 + late * 0.2) count = 2
+  if (score.value > 1400 && Math.random() < 0.12 + late * 0.14) count = 3
+
+  let x = W + 60
+  for (let i = 0; i < count; i += 1) {
+    const large = Math.random() < 0.42
+    const width = pushCactus(x, large)
+    // 组内间距也随机：太整齐会被玩家背板，太密则可能无解，保持在 10~26px。
+    x += width + 10 + Math.random() * 16
+  }
 }
 
 function collides(a, b) {
@@ -258,7 +281,9 @@ function frame(now) {
   spawnTimer -= dt
   if (spawnTimer <= 0) {
     spawnObstacle()
-    spawnTimer = (0.86 + Math.random() * 0.56) * (0.74 + BASE_SPEED / speed.value * 0.26)
+    // 基础间隔随机；速度越高间隔越短，后段再压缩 30%，但保留 0.4s 下限给落地反应。
+    const baseGap = (0.86 + Math.random() * 0.62) * (0.74 + BASE_SPEED / speed.value * 0.26)
+    spawnTimer = Math.max(0.4, baseGap * (1 - difficulty() * 0.3))
   }
   for (const obstacle of obstacles) {
     obstacle.x -= (speed.value + (obstacle.type === 'bird' ? 55 : 0)) * dt
@@ -340,32 +365,88 @@ function draw() {
   for (const obstacle of obstacles) drawObstacle(obstacle)
 }
 
+const isWeChat = /MicroMessenger/i.test(navigator.userAgent)
+
+function nativeFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null
+}
+
+async function requestNativeFullscreen(element) {
+  const request = element?.requestFullscreen || element?.webkitRequestFullscreen
+  if (typeof request !== 'function') return false
+  try {
+    await request.call(element, { navigationUI: 'hide' })
+    return true
+  } catch {
+    try {
+      await request.call(element)
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+async function exitNativeFullscreen() {
+  try {
+    if (document.exitFullscreen) await document.exitFullscreen()
+    else if (document.webkitExitFullscreen) await document.webkitExitFullscreen()
+  } catch { /* 系统可能已经退出 */ }
+}
+
+function enterImmersive() {
+  immersive.value = true
+  isFullscreen.value = true
+  document.body.classList.add('dino-immersive')
+  // 微信 / Android WebView 大多不支持 Fullscreen API，页面内沉浸模式仍然能隐藏页面滚动，
+  // 把游戏区铺满可视区域；横屏提示由 CSS 负责。
+  if (coarsePointer.value && screen.orientation?.lock) {
+    try { screen.orientation.lock('landscape') } catch { /* 浏览器不允许锁定，用户手动横屏 */ }
+  }
+}
+
+function exitImmersive() {
+  immersive.value = false
+  isFullscreen.value = false
+  document.body.classList.remove('dino-immersive')
+  try { screen.orientation?.unlock?.() } catch { /* 忽略 */ }
+}
+
 async function toggleFullscreen() {
-  if (document.fullscreenElement) {
-    await document.exitFullscreen()
+  if (nativeFullscreenElement() || immersive.value) {
+    if (immersive.value) exitImmersive()
+    else await exitNativeFullscreen()
     return
   }
   const element = gameCard.value
-  if (!element?.requestFullscreen) {
-    ui.toast('当前浏览器不支持全屏，请横屏后体验', 'err')
+  const native = await requestNativeFullscreen(element)
+  if (native) {
+    isFullscreen.value = true
+    if (coarsePointer.value && screen.orientation?.lock) {
+      try { await screen.orientation.lock('landscape') } catch { /* 用户手动横屏 */ }
+    }
+    if (coarsePointer.value && window.matchMedia('(orientation: portrait)').matches) {
+      pauseGame()
+      resumeAfterRotate = true
+      ui.toast('已进入全屏，请把手机横过来', 'info')
+    }
     return
   }
-  try {
-    await element.requestFullscreen()
-    if (coarsePointer.value && screen.orientation?.lock) {
-      try { await screen.orientation.lock('landscape') } catch {}
-    }
-  } catch {
-    ui.toast('全屏开启失败，请检查浏览器权限', 'err')
+  // 微信浏览器 / 部分 Android WebView 没有 Fullscreen API，或策略拒绝。
+  // 这不是“权限错误”，直接用页面内沉浸模式适配，避免用户被提示卡死。
+  enterImmersive()
+  if (coarsePointer.value && window.matchMedia('(orientation: portrait)').matches) {
+    pauseGame()
+    resumeAfterRotate = true
+    ui.toast(isWeChat ? '已进入沉浸模式，请把手机横过来' : '已进入沉浸模式，横屏体验更佳', 'info')
   }
 }
 
 function onFullscreenChange() {
-  isFullscreen.value = document.fullscreenElement === gameCard.value
+  isFullscreen.value = !!nativeFullscreenElement() || immersive.value
   if (isFullscreen.value && coarsePointer.value && window.matchMedia('(orientation: portrait)').matches) {
     pauseGame()
     resumeAfterRotate = true
-    ui.toast('已进入全屏，请把手机横过来', 'info')
   }
 }
 
@@ -388,7 +469,8 @@ function onKey(event) {
     if (!event.repeat) void toggleFullscreen()
   } else if (['KeyP', 'Escape'].includes(event.code)) {
     event.preventDefault()
-    if (event.code === 'Escape' && document.fullscreenElement) void document.exitFullscreen()
+    if (event.code === 'Escape' && nativeFullscreenElement()) void exitNativeFullscreen()
+    else if (event.code === 'Escape' && immersive.value) exitImmersive()
     else togglePause()
   }
 }
@@ -435,7 +517,8 @@ onBeforeUnmount(() => {
   offOrientation?.()
   offWs?.()
   offReconnect?.()
-  if (document.fullscreenElement === gameCard.value) void document.exitFullscreen()
+  document.body.classList.remove('dino-immersive')
+  if (nativeFullscreenElement() === gameCard.value) void exitNativeFullscreen()
 })
 </script>
 
@@ -497,7 +580,7 @@ onBeforeUnmount(() => {
       <button class="btn ghost sm" @click="toggleFullscreen">全屏游戏</button>
     </div>
 
-    <section ref="gameCard" class="card game-card" aria-label="Dino 游戏区">
+    <section ref="gameCard" class="card game-card" :class="{ immersive }" aria-label="Dino 游戏区">
       <div class="game-hud">
         <span>SCORE <b>{{ String(score).padStart(5, '0') }}</b></span>
         <span>BEST <b>{{ String(Math.max(localBest, myBest)).padStart(5, '0') }}</b></span>
@@ -591,8 +674,42 @@ onBeforeUnmount(() => {
 .game-card:fullscreen { width: 100vw; height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: clamp(12px, 3vw, 36px); border-radius: 0; background: var(--bg, #f7f7f7); }
 .game-card:fullscreen .game-stage { max-height: calc(100vh - 120px); }
 .game-card:fullscreen .game-canvas { max-height: calc(100vh - 140px); object-fit: contain; }
+/* 微信 / Android WebView 没有 Fullscreen API 时的页面内沉浸模式 */
+.game-card.immersive {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: var(--bg, #f7f7f7);
+}
+.game-card.immersive .game-hud { flex: none; }
+.game-card.immersive .game-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  max-height: none;
+}
+.game-card.immersive .game-canvas {
+  width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.game-card.immersive .game-actions { flex: none; }
+:global(body.dino-immersive) { overflow: hidden; }
 @media (orientation: portrait) and (pointer: coarse) {
-  .game-card:fullscreen .rotate-hint { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(247,247,247,.94); color: #1f2733; text-align: center; }
+  .game-card:fullscreen .rotate-hint,
+  .game-card.immersive .rotate-hint { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(247,247,247,.94); color: #1f2733; text-align: center; }
   .rotate-hint strong { font-size: 22px; }
   .rotate-hint span { color: #64748b; font-size: 14px; }
 }

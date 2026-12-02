@@ -2,8 +2,8 @@
 
 [package]
 name = "classmemo-desktop"
-version = "3.6.27"
-description = "高一(11)班 班级平台 桌面端（Tauri 2 + Vue + Rust）"
+version = "3.6.29"
+description = "班级平台桌面端（Tauri 2 + Vue + Rust）"
 authors = ["CBs2N"]
 edition = "2021"
 rust-version = "1.77.2"
@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", features = ["json"] }

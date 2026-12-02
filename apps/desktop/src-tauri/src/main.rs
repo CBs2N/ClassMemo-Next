@@ -19,8 +19,32 @@ mod tray;
 mod update;
 mod windows;
 
+use tauri::Manager;
+
 pub fn run() {
     tauri::Builder::default()
+        // 单实例必须最先注册：第二个进程把命令行交给已运行进程后立即退出，
+        // 由下面的回调把主窗口和课表浮窗唤回前台，避免重复进程产生两个浮窗。
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(state) = app.try_state::<state::AppState>() {
+                if let Err(e) = windows::open_platform(app, &state, true) {
+                    logging::debug_log(app, &format!("single-instance open platform failed: {e}"));
+                }
+                if let Err(e) = windows::show_float(app, &state) {
+                    logging::debug_log(app, &format!("single-instance show float failed: {e}"));
+                }
+            } else {
+                // 极早期回调尚未 manage AppState 时的兜底：只唤出现有窗口，绝不新建。
+                if let Some(w) = app.get_webview_window(windows::MAIN) {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+                if let Some(w) = app.get_webview_window(windows::FLOAT) {
+                    let _ = w.show();
+                }
+            }
+        }))
         .setup(app::setup)
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
@@ -28,6 +52,8 @@ pub fn run() {
             commands::check_client_update,
             commands::install_client_update,
             commands::client_download_and_install,
+            commands::client_download_only,
+            commands::client_open_downloads,
             commands::set_auto_check,
             commands::set_auto_float,
             commands::set_server_base,

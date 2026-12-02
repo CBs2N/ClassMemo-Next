@@ -11,6 +11,7 @@
     "allow-get-state",
     "allow-float-get-position",
     "allow-float-set-position",
+    "allow-float-move-by",
     "allow-float-show",
     "allow-float-hide",
     "allow-float-set-mode",

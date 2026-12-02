@@ -176,6 +176,49 @@ pub fn copy_to_downloads(src: &std::path::Path) -> Result<PathBuf, String> {
     Ok(dst)
 }
 
+/// 只下载、不启动安装器：自动安装失败时兜底，至少把安装包放到「下载」文件夹。
+pub fn download_only(app: &AppHandle, url: Option<String>) -> Result<PathBuf, String> {
+    if let Some(url) = url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) {
+        return download_to_downloads(app, &url);
+    }
+    let status = check_and_download(app, true)?;
+    if !status.downloaded {
+        return Err(format!("没有可下载的新版本（服务端最新 {}）", status.latest));
+    }
+    copy_to_downloads(std::path::Path::new(&status.path))
+}
+
+/// 打开「下载」文件夹，让用户能直接双击已下载的安装包。
+pub fn open_downloads_folder() -> Result<(), String> {
+    let dir = downloads_dir()?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开下载文件夹失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开下载文件夹失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开下载文件夹失败：{e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("当前系统不支持打开下载文件夹".to_string())
+}
+
 /// 直接下载指定安装包到「下载」文件夹，返回最终路径。
 pub fn download_to_downloads(app: &AppHandle, url: &str) -> Result<PathBuf, String> {
     let dir = updates_dir().ok_or_else(|| "找不到本机更新目录".to_string())?;

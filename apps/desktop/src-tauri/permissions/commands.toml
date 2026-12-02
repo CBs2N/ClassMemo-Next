@@ -47,6 +47,31 @@ description = "移动课表悬浮窗到指定位置"
 commands.allow = ["float_set_position"]
 
 [[permission]]
+identifier = "allow-float-move-by"
+description = "按指针增量拖动课表悬浮窗"
+commands.allow = ["float_move_by"]
+
+[[permission]]
+identifier = "allow-check-client-update"
+description = "从网页检查桌面客户端更新"
+commands.allow = ["check_client_update"]
+
+[[permission]]
+identifier = "allow-client-download-and-install"
+description = "下载并拉起桌面客户端安装器"
+commands.allow = ["client_download_and_install"]
+
+[[permission]]
+identifier = "allow-client-download-only"
+description = "只下载桌面客户端安装包到下载文件夹"
+commands.allow = ["client_download_only"]
+
+[[permission]]
+identifier = "allow-client-open-downloads"
+description = "打开系统下载文件夹"
+commands.allow = ["client_open_downloads"]
+
+[[permission]]
 identifier = "allow-float-show"
 description = "显示课表悬浮窗"
 commands.allow = ["float_show"]

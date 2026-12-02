@@ -4,7 +4,7 @@
 !include "MUI2.nsh"
 
 !define APPNAME "班级平台"
-!define APPVERSION "3.6.27"
+!define APPVERSION "3.6.29"
 !define APPEXE "ClassMemo.exe"
 !define REGAPP "Software\ClassMemo"
 !define REGUNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassMemo"
@@ -78,8 +78,8 @@ skip_process_kill:
   DeleteRegKey HKCU "${REGUNINST}"
   DeleteRegKey HKCU "${REGAPP}"
 
-  RMDir /r "$APPDATA\${APPDATA_DIR}"
-  RMDir /r "$LOCALAPPDATA\${APPDATA_DIR}"
+  ; 覆盖安装不能删 WebView2 数据目录：Cookie（登录态）和 config.json 都在这里。
+  ; 只在卸载时清理，见 Uninstall 段。
 FunctionEnd
 
 Function .onInit

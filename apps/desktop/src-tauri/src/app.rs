@@ -23,6 +23,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(HomeUrl::new(home));
     app.manage(AppState::new(cfg.clone()));
 
+    windows::guard_main_window(app.handle());
     windows::spawn_fullscreen_watcher(app.handle().clone());
     schedule_startup(app.handle().clone(), cfg);
     let _ = tray::build(app.handle());

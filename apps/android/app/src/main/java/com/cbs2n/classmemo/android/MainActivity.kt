@@ -88,7 +88,13 @@ class MainActivity : AppCompatActivity(), WebAppController.Listener {
     override fun onResume() {
         super.onResume()
         if (::controller.isInitialized) controller.resume()
-        if (::updateChecker.isInitialized) updateChecker.check()
+        // 首次启动时 WebView 初始化、页面加载和更新检查一起抢资源，
+        // 低端机会出现「第一次闪退、第二次正常」。把更新检查推迟到页面稳定后。
+        binding.root.postDelayed({
+            if (!isFinishing && !isDestroyed && ::updateChecker.isInitialized) {
+                runCatching { updateChecker.check() }
+            }
+        }, 2500)
     }
 
     override fun onPause() {

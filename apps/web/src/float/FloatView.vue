@@ -105,9 +105,11 @@ async function invokeSafe(cmd, args = {}) {
 // 增量位移：只把「这一帧指针移动了多少」交给 Rust，由 Rust 在当前窗口位置上叠加。
 // 不再依赖 screenX 与窗口逻辑坐标的绝对换算，避免多屏 / DPI 缩放下抽搐、不跟手。
 function dragDelta(state) {
+  const limit = state.pointerType === 'touch' ? 96 : 240
+  const clamp = (value) => Math.max(-limit, Math.min(limit, value))
   return {
-    dx: state.latestX - state.sentX,
-    dy: state.latestY - state.sentY,
+    dx: clamp(state.latestX - state.sentX),
+    dy: clamp(state.latestY - state.sentY),
   }
 }
 
@@ -118,7 +120,9 @@ function queueDragFrame(state) {
     if (dragState !== state || !state.dirty || state.movePromise) return
     state.dirty = false
     const delta = dragDelta(state)
-    if (Math.abs(delta.dx) < 0.5 && Math.abs(delta.dy) < 0.5) return
+    // 触屏 pointer 事件的 screenY 会带 1px 级抖动；死区避免窗口每帧上下抽一下。
+    const deadband = state.pointerType === 'touch' ? 1.25 : 0.5
+    if (Math.abs(delta.dx) < deadband && Math.abs(delta.dy) < deadband) return
     state.sentX = state.latestX
     state.sentY = state.latestY
     // 同一时刻最多一个 move_by，完成后只发送指针的最新位移。
@@ -127,6 +131,23 @@ function queueDragFrame(state) {
       queueDragFrame(state)
     })
   })
+}
+
+// 触屏坐标做 5 点中值滤波：Windows 触摸/触控板在移动窗口时会产生高频上下抖动，
+// 鼠标保持原始坐标（鼠标本身稳定，滤波反而会让拖动变钝）。
+function updateDragPoint(state, x, y) {
+  if (state.pointerType !== 'touch') {
+    state.latestX = x
+    state.latestY = y
+    return
+  }
+  state.samples.push([x, y])
+  if (state.samples.length > 5) state.samples.shift()
+  const xs = state.samples.map((point) => point[0]).sort((a, b) => a - b)
+  const ys = state.samples.map((point) => point[1]).sort((a, b) => a - b)
+  const mid = Math.floor(state.samples.length / 2)
+  state.latestX = xs[mid]
+  state.latestY = ys[mid]
 }
 
 async function onCardPointerDown(event) {
@@ -148,6 +169,8 @@ async function onCardPointerDown(event) {
     latestY: event.screenY,
     sentX: event.screenX,
     sentY: event.screenY,
+    pointerType: event.pointerType || 'mouse',
+    samples: [[event.screenX, event.screenY]],
     dirty: false,
     moved: false,
     movePromise: null,
@@ -166,8 +189,7 @@ function onCardPointerMove(event) {
     if (dx * dx + dy * dy < 16) return
     state.moved = true
   }
-  state.latestX = event.screenX
-  state.latestY = event.screenY
+  updateDragPoint(state, event.screenX, event.screenY)
   state.dirty = true
   queueDragFrame(state)
 }

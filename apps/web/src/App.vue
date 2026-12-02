@@ -9,7 +9,7 @@ import { useUnreadStore } from './stores/unread'
 import { connectWs, disconnectWs, onWs } from './ws'
 import { invalidateMemoCache } from './views/home/homeData'
 import { api } from './api/client'
-import { isTauri, invokeSafe } from './api/tauri'
+import { isTauri, invokeResult, invokeSafe } from './api/tauri'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -113,7 +113,13 @@ const updating = ref(false)
 
 async function checkDesktopUpdate() {
   if (!isTauri()) return
-  const st = await invokeSafe('check_client_update', { force: false })
+  const result = await invokeResult('check_client_update', { force: false })
+  if (!result.ok) {
+    // 更新命令被 ACL/网络拒绝时给出真实原因，不再静默失败。
+    console.warn('[client-update]', result.error)
+    return
+  }
+  const st = result.value
   if (st && st.hasUpdate) {
     clientUpdate.value = st
     ui.toast(`发现新版本 ${st.latest}`, 'info')
@@ -124,10 +130,23 @@ async function installDesktopUpdate(url) {
   if (updating.value) return
   updating.value = true
   ui.toast('正在下载新版本，请稍候…', 'info')
-  const path = await invokeSafe('client_download_and_install', { url: url || null })
+  const installed = await invokeResult('client_download_and_install', { url: url || null })
+  if (installed.ok && installed.value) {
+    updating.value = false
+    ui.toast('新版本已下载，正在启动安装程序…', 'ok')
+    return
+  }
+  // 自动安装失败（被安全软件拦截 / 安装器起不来）时不要只报错：
+  // 至少把 exe 下到「下载」文件夹并打开目录，用户双击就能装。
+  const downloaded = await invokeResult('client_download_only', { url: url || null })
   updating.value = false
-  if (path) ui.toast('新版本已下载，正在启动安装程序…', 'ok')
-  else ui.toast('下载失败，请到下载页手动下载', 'err')
+  if (downloaded.ok && downloaded.value) {
+    await invokeSafe('client_open_downloads')
+    ui.toast('安装器未能自动启动，安装包已下载到「下载」文件夹，请双击安装', 'info')
+  } else {
+    const reason = (!downloaded.ok && downloaded.error) || (!installed.ok && installed.error) || '未知错误'
+    ui.toast(`下载失败：${reason}`, 'err')
+  }
 }
 
 function onDocClick(event) {
