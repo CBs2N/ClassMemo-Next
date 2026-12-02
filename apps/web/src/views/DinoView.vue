@@ -236,6 +236,23 @@ function pushCactus(x, large) {
   return large ? 50 : 34
 }
 
+// 连排仙人掌的数量由速度倍率决定：
+//   1.00x ~ 1.69x → 1 株
+//   1.70x ~ 2.29x → 最多 2 株
+//   2.30x 以上    → 最多 3 株
+// 概率随倍率平滑上升，避免刚到 1.7x 就密集刷双株。
+function cactusGroupCount() {
+  const mult = speed.value / BASE_SPEED
+  if (mult < 1.7) return 1
+  const p2 = Math.min(0.5, 0.16 + (mult - 1.7) * 0.3)
+  if (Math.random() >= p2) return 1
+  if (mult >= 2.3) {
+    const p3 = Math.min(0.34, 0.06 + (mult - 2.3) * 0.26)
+    if (Math.random() < p3) return 3
+  }
+  return 2
+}
+
 function spawnObstacle() {
   const late = difficulty()
   // 原版翼龙 700 分后才出现；后段提高概率，并混入高低两种高度。
@@ -250,10 +267,10 @@ function spawnObstacle() {
     return
   }
 
-  // 后段随机出 2~3 连仙人掌：不是固定节奏，连续无脑跳会撞上组合障碍。
-  let count = 1
-  if (score.value > 450 && Math.random() < 0.24 + late * 0.2) count = 2
-  if (score.value > 1400 && Math.random() < 0.12 + late * 0.14) count = 3
+  // 连排仙人掌严格按「当前速度倍率」解锁，而不是按分数：
+  // 1.0x 阶段永远只有单株；1.7x 之后才可能出现双株；2.3x 之后才可能出现三株。
+  // 这样低速时不会出现跨不过去的组合，连排只在真正有速度冗余时出现。
+  const count = cactusGroupCount()
 
   let x = W + 60
   for (let i = 0; i < count; i += 1) {
