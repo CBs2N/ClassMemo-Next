@@ -69,7 +69,8 @@ let sprite = null
 let raf = 0
 let lastTime = 0
 let elapsed = 0
-let distance = 0
+// 分数累加器（浮点），按「当前速度对应的上分速率」累加后取整。
+let scoreAcc = 0
 let spawnTimer = 1.2
 let groundOffset = 0
 let obstacles = []
@@ -156,7 +157,7 @@ async function submitScore() {
 
 function resetWorld() {
   elapsed = 0
-  distance = 0
+  scoreAcc = 0
   score.value = 0
   speed.value = BASE_SPEED
   spawnTimer = 1.2
@@ -285,6 +286,13 @@ function speedForScore(value) {
   return MAX_SPEED
 }
 
+// 上分速率：1x = 1.00、5x = 2.00，中间按指数曲线（幂函数）平滑过渡。
+// 指数取 ln2/ln5 ≈ 0.4307，保证 5x 时刚好是 1x 的两倍。
+const SCORE_RATE_EXP = Math.log(2) / Math.log(5)
+function scoreRateForSpeed(mult) {
+  return Math.pow(Math.max(1, mult), SCORE_RATE_EXP)
+}
+
 // 0 = 开局，1 = 最高速。后段障碍密度、组合和间距都按这个值递进。
 function difficulty() {
   return Math.min(1, Math.max(0, (speed.value - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)))
@@ -364,9 +372,10 @@ function frame(now) {
   const dt = Math.min(0.034, Math.max(0, (now - lastTime) / 1000))
   lastTime = now
   elapsed += dt
-  distance += speed.value * dt
-  // 分数增速降到原来的 0.6 倍（原分母 10 → 16.7），翼龙仍按 700 分触发。
-  score.value = Math.floor(distance / 16.7)
+  // 上分速率只跟速度倍率有关：1x 为基准，5x 时正好 2 倍。
+  // 不再用「跑过的距离 ÷ 常数」，否则 5x 会变成 5 倍上分，分数膨胀太快。
+  scoreAcc += (BASE_SPEED / 16.7) * scoreRateForSpeed(speed.value / BASE_SPEED) * dt
+  score.value = Math.floor(scoreAcc)
   // 速度按分数曲线平滑跟随；不再用固定加速度，避免开局几十秒就冲到高速。
   const targetSpeed = speedForScore(score.value)
   speed.value += (targetSpeed - speed.value) * Math.min(1, dt * 2.5)
