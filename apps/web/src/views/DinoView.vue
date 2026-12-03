@@ -373,8 +373,8 @@ function frame(now) {
   lastTime = now
   elapsed += dt
   // 上分速率只跟速度倍率有关：1x 为基准，5x 时正好 2 倍。
-  // 不再用「跑过的距离 ÷ 常数」，否则 5x 会变成 5 倍上分，分数膨胀太快。
-  scoreAcc += (BASE_SPEED / 16.7) * scoreRateForSpeed(speed.value / BASE_SPEED) * dt
+  // 基准 56.5 分/秒（480 ÷ 8.5）：9000 分约 1 分 50 秒，比旧版按距离算更快。
+  scoreAcc += (BASE_SPEED / 8.5) * scoreRateForSpeed(speed.value / BASE_SPEED) * dt
   score.value = Math.floor(scoreAcc)
   // 速度按分数曲线平滑跟随；不再用固定加速度，避免开局几十秒就冲到高速。
   const targetSpeed = speedForScore(score.value)
