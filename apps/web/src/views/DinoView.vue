@@ -23,12 +23,22 @@ const DUCK_HIT_H = 34
 const GRAVITY = 2600
 const JUMP = -900
 const BASE_SPEED = 480
-const MAX_SPEED = 2400
-// 前 2000 分几乎不加速（只从 480 缓慢到 500），2000~2500 分开始有明显感觉，
-// 5200 分后才到最高速。对齐 Google Dino 的「前期慢、后期才真正提速」。
-const SPEED_RAMP_START = 2000
-const SPEED_RAMP_END = 5200
-const RAMP_BASE_SPEED = 500
+// 最高 4.0x：后段不再一路冲到 5x，避免「越跑越失控」。
+const MAX_SPEED = BASE_SPEED * 4
+// 速度倍率曲线（分数 → 倍率）：
+//   0~1000 分只从 1.00x 爬到 1.02x，开局几乎不提速；
+//   2000 分约 1.45x，2500 分约 2.15x，3500 分约 2.80x；
+//   之后放缓，9000 分才到 4.00x。
+const SPEED_KNOTS = [
+  [0, 1],
+  [1000, 1.02],
+  [2000, 1.45],
+  [2500, 2.15],
+  [3500, 2.8],
+  [5000, 3.3],
+  [7000, 3.75],
+  [9000, 4],
+]
 const RENDER_SCALE = 2
 const GROUND_PATTERN_W = 1200
 
@@ -176,6 +186,32 @@ function setDuck(enabled) {
   dino.y = GROUND - DUCK_H
 }
 
+// 按住下蹲：用指针捕获把后续事件锁在按钮上，手指移出按钮也不会“断触”。
+function duckDown(event) {
+  event.preventDefault()
+  if (status.value !== 'running') return
+  try {
+    event.currentTarget?.setPointerCapture?.(event.pointerId)
+  } catch {
+    // 少数 WebView 不支持指针捕获，靠 window 兜底
+  }
+  // 兜底：指针在按钮外抬起（或捕获失败）时也能结束下蹲。
+  window.addEventListener('pointerup', duckUp, { once: true })
+  window.addEventListener('pointercancel', duckUp, { once: true })
+  setDuck(true)
+}
+
+function duckUp() {
+  setDuck(false)
+}
+
+// 移动端点画面时清掉按钮残留焦点，避免 Android WebView 描出蓝色焦点框。
+function stagePointerDown() {
+  const active = document.activeElement
+  if (active && active !== document.body && typeof active.blur === 'function') active.blur()
+  jump()
+}
+
 function pauseGame() {
   if (status.value !== 'running') return
   status.value = 'paused'
@@ -209,14 +245,18 @@ function endGame() {
   void submitScore()
 }
 
-// 速度只跟分数走：2000 分前几乎不变，2000 分后才开始明显加速。
+// 速度只跟分数走：前 1000 分几乎不变，之后按节点匀速抬升，后段逐渐放缓。
 function speedForScore(value) {
-  if (value <= SPEED_RAMP_START) {
-    return BASE_SPEED + (value / SPEED_RAMP_START) * (RAMP_BASE_SPEED - BASE_SPEED)
+  const score0 = Math.max(0, value)
+  for (let i = 1; i < SPEED_KNOTS.length; i += 1) {
+    const [endScore, endMult] = SPEED_KNOTS[i]
+    if (score0 <= endScore) {
+      const [startScore, startMult] = SPEED_KNOTS[i - 1]
+      const t = (score0 - startScore) / (endScore - startScore)
+      return BASE_SPEED * (startMult + (endMult - startMult) * t)
+    }
   }
-  const t = Math.min(1, (value - SPEED_RAMP_START) / (SPEED_RAMP_END - SPEED_RAMP_START))
-  // 1.8 次方：2500 分附近只有轻微提升，3500 分后才明显变快。
-  return RAMP_BASE_SPEED + (MAX_SPEED - RAMP_BASE_SPEED) * Math.pow(t, 1.8)
+  return MAX_SPEED
 }
 
 // 0 = 开局，1 = 最高速。后段障碍密度、组合和间距都按这个值递进。
@@ -253,10 +293,11 @@ function cactusGroupCount() {
   return 2
 }
 
+// 返回这一组障碍的横向总宽，用来给下一组留出落地时间。
 function spawnObstacle() {
   const late = difficulty()
-  // 原版翼龙 700 分后才出现；后段提高概率，并混入高低两种高度。
-  if (score.value >= 700 && Math.random() < 0.2 + late * 0.18) {
+  // 原版翼龙 700 分后才出现；后段略提高概率，但不会变成全是鸟。
+  if (score.value >= 700 && Math.random() < 0.18 + late * 0.12) {
     obstacles.push({
       type: 'bird',
       x: W + 60,
@@ -264,7 +305,7 @@ function spawnObstacle() {
       w: 92,
       h: 80,
     })
-    return
+    return 92
   }
 
   // 连排仙人掌严格按「当前速度倍率」解锁，而不是按分数：
@@ -272,13 +313,15 @@ function spawnObstacle() {
   // 这样低速时不会出现跨不过去的组合，连排只在真正有速度冗余时出现。
   const count = cactusGroupCount()
 
-  let x = W + 60
+  const startX = W + 60
+  let x = startX
   for (let i = 0; i < count; i += 1) {
     const large = Math.random() < 0.42
     const width = pushCactus(x, large)
     // 组内间距也随机：太整齐会被玩家背板，太密则可能无解，保持在 10~26px。
     x += width + 10 + Math.random() * 16
   }
+  return x - startX
 }
 
 function collides(a, b) {
@@ -313,10 +356,12 @@ function frame(now) {
 
   spawnTimer -= dt
   if (spawnTimer <= 0) {
-    spawnObstacle()
-    // 基础间隔随机；速度越高间隔越短，后段再压缩 30%，但保留 0.4s 下限给落地反应。
-    const baseGap = (0.86 + Math.random() * 0.62) * (0.74 + BASE_SPEED / speed.value * 0.26)
-    spawnTimer = Math.max(0.4, baseGap * (1 - difficulty() * 0.3))
+    const groupWidth = spawnObstacle()
+    // 反应窗口按「时间」给，不随速度压缩：速度越高障碍在屏幕上的间距越大，
+    // 后段密度反而下降，避免高速时落地就要立刻再跳、根本没有喘息空间。
+    const breath = 0.95 + Math.random() * 0.45
+    const comboExtra = (groupWidth / speed.value) * 0.55
+    spawnTimer = Math.max(0.68, breath * (1 - difficulty() * 0.06) + comboExtra)
   }
   for (const obstacle of obstacles) {
     obstacle.x -= (speed.value + (obstacle.type === 'bird' ? 55 : 0)) * dt
@@ -613,14 +658,14 @@ onBeforeUnmount(() => {
       <button class="btn ghost sm" @click="toggleFullscreen">全屏游戏</button>
     </div>
 
-    <section ref="gameCard" class="card game-card" :class="{ immersive }" aria-label="Dino 游戏区">
+    <section ref="gameCard" class="card game-card" :class="{ immersive }" aria-label="Dino 游戏区" @contextmenu.prevent>
       <div class="game-hud">
         <span>SCORE <b>{{ String(score).padStart(5, '0') }}</b></span>
         <span>BEST <b>{{ String(Math.max(localBest, myBest)).padStart(5, '0') }}</b></span>
         <span>{{ speedText }}</span>
         <button class="btn ghost sm fullscreen-btn" @click="toggleFullscreen">{{ isFullscreen ? '退出全屏' : '全屏' }}</button>
       </div>
-      <div class="game-stage" @pointerdown.left.prevent="jump">
+      <div class="game-stage" @pointerdown.left.prevent="stagePointerDown">
         <canvas ref="canvas" class="game-canvas" aria-label="Chromium Dino 跑酷游戏画面"></canvas>
         <div v-if="status !== 'running'" class="game-overlay">
           <strong>{{ statusText }}</strong>
@@ -643,12 +688,13 @@ onBeforeUnmount(() => {
         </button>
         <button class="btn ghost" @click="jump">跳跃</button>
         <button
-          class="btn ghost"
+          class="btn ghost duck-btn"
           :disabled="status !== 'running'"
-          @pointerdown.prevent="setDuck(true)"
-          @pointerup="setDuck(false)"
-          @pointerleave="setDuck(false)"
-          @pointercancel="setDuck(false)"
+          @pointerdown.prevent="duckDown"
+          @pointerup.prevent="duckUp"
+          @pointercancel.prevent="duckUp"
+          @lostpointercapture="duckUp"
+          @dragstart.prevent
         >下蹲（按住）</button>
         <span class="muted">{{ statusText }}</span>
       </div>
@@ -697,6 +743,25 @@ onBeforeUnmount(() => {
 .game-hud b { color: var(--text); font-size: 16px; margin-left: 4px; }
 .fullscreen-btn { margin-left: auto; font-family: inherit; }
 .game-stage { position: relative; width: 100%; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #f7f7f7; touch-action: none; user-select: none; cursor: pointer; }
+/* 移动端触控：长按不选中按钮文字、不弹系统菜单、不出现蓝色高亮或焦点框 */
+.game-card,
+.game-card * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.game-card button,
+.game-card .game-stage,
+.game-card canvas {
+  outline: none !important;
+  touch-action: none;
+}
+.game-card button:focus,
+.game-card button:focus-visible,
+.game-card canvas:focus {
+  outline: none !important;
+}
 .game-canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 1; image-rendering: pixelated; }
 .game-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(247,247,247,.78); text-align: center; padding: 16px; }
 .game-overlay strong { font-size: 15px; }
