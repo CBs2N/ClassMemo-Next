@@ -23,12 +23,12 @@ const DUCK_HIT_H = 34
 const GRAVITY = 2600
 const JUMP = -900
 const BASE_SPEED = 480
-// 最高 4.0x：后段不再一路冲到 5x，避免「越跑越失控」。
-const MAX_SPEED = BASE_SPEED * 4
+// 最高 5.0x：20000 分之后封顶，后段爬升很慢，不会突然失控。
+const MAX_SPEED = BASE_SPEED * 5
 // 速度倍率曲线（分数 → 倍率）：
 //   0~1000 分只从 1.00x 爬到 1.02x，开局几乎不提速；
 //   2000 分约 1.45x，2500 分约 2.15x，3500 分约 2.80x；
-//   之后放缓，9000 分才到 4.00x。
+//   之后继续放缓爬升，9000 分 4.00x，20000 分才封顶 5.00x。
 const SPEED_KNOTS = [
   [0, 1],
   [1000, 1.02],
@@ -36,8 +36,9 @@ const SPEED_KNOTS = [
   [2500, 2.15],
   [3500, 2.8],
   [5000, 3.3],
-  [7000, 3.75],
   [9000, 4],
+  [14000, 4.55],
+  [20000, 5],
 ]
 const RENDER_SCALE = 2
 const GROUND_PATTERN_W = 1200
@@ -145,6 +146,7 @@ function resetWorld() {
     { x: 760, y: 30 },
   ]
   dino = { x: 80, y: GROUND - DINO_H, vy: 0, ducking: false }
+  duckHeld = false
   submitted = false
   submitFailed.value = false
 }
@@ -186,22 +188,24 @@ function setDuck(enabled) {
   dino.y = GROUND - DUCK_H
 }
 
-// 按住下蹲：用指针捕获把后续事件锁在按钮上，手指移出按钮也不会“断触”。
-function duckDown(event) {
-  event.preventDefault()
+// 下蹲键按住期间一直保持“想蹲”的意图：空中按下会加速落地，落地那一帧自动接上下蹲。
+// 这样第一下按在跳跃途中也不会像没反应，不需要按第二次。
+let duckHeld = false
+
+function pressDuck(event) {
+  if (event) event.preventDefault()
   if (status.value !== 'running') return
-  try {
-    event.currentTarget?.setPointerCapture?.(event.pointerId)
-  } catch {
-    // 少数 WebView 不支持指针捕获，靠 window 兜底
-  }
-  // 兜底：指针在按钮外抬起（或捕获失败）时也能结束下蹲。
-  window.addEventListener('pointerup', duckUp, { once: true })
-  window.addEventListener('pointercancel', duckUp, { once: true })
+  duckHeld = true
+  // 空中按 ↓：快速下坠（和 Google Dino 一致），落地立刻进入下蹲。
+  if (dino.y < GROUND - DINO_H - 0.5) dino.vy = Math.max(dino.vy, 1400)
   setDuck(true)
+  // 指针在按钮外抬起也能结束下蹲。
+  window.addEventListener('pointerup', releaseDuck, { once: true })
+  window.addEventListener('pointercancel', releaseDuck, { once: true })
 }
 
-function duckUp() {
+function releaseDuck() {
+  duckHeld = false
   setDuck(false)
 }
 
@@ -353,6 +357,8 @@ function frame(now) {
     dino.y = floorY
     dino.vy = 0
   }
+  // 按住下蹲期间，落地那一帧自动接上下蹲。
+  if (duckHeld && !dino.ducking) setDuck(true)
 
   spawnTimer -= dt
   if (spawnTimer <= 0) {
@@ -541,7 +547,7 @@ function onKey(event) {
     if (!event.repeat) jump()
   } else if (event.code === 'ArrowDown') {
     event.preventDefault()
-    setDuck(true)
+    if (!event.repeat) pressDuck()
   } else if (event.code === 'KeyF') {
     event.preventDefault()
     if (!event.repeat) void toggleFullscreen()
@@ -554,7 +560,7 @@ function onKey(event) {
 }
 
 function onKeyUp(event) {
-  if (event.code === 'ArrowDown') setDuck(false)
+  if (event.code === 'ArrowDown') releaseDuck()
 }
 
 function onVisibility() {
@@ -690,10 +696,9 @@ onBeforeUnmount(() => {
         <button
           class="btn ghost duck-btn"
           :disabled="status !== 'running'"
-          @pointerdown.prevent="duckDown"
-          @pointerup.prevent="duckUp"
-          @pointercancel.prevent="duckUp"
-          @lostpointercapture="duckUp"
+          @pointerdown.prevent="pressDuck"
+          @pointerup.prevent="releaseDuck"
+          @pointercancel.prevent="releaseDuck"
           @dragstart.prevent
         >下蹲（按住）</button>
         <span class="muted">{{ statusText }}</span>
@@ -767,6 +772,12 @@ onBeforeUnmount(() => {
 .game-overlay strong { font-size: 15px; }
 .game-overlay span { color: var(--text-dim); font-size: 13px; }
 .game-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+/* 触屏上加大下蹲/跳跃按钮的命中区域，避免贴边或被浏览器底部手势区吃掉第一下 */
+@media (pointer: coarse) {
+  .game-actions { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .game-actions .btn { min-height: 46px; padding: 10px 18px; font-size: 14.5px; }
+  .duck-btn { min-width: 116px; }
+}
 .game-actions .muted { margin-left: auto; font-size: 12px; }
 .rotate-hint { display: none; }
 .game-card:fullscreen { width: 100vw; height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: clamp(12px, 3vw, 36px); border-radius: 0; background: var(--bg, #f7f7f7); }
