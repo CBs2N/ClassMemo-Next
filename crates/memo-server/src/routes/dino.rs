@@ -19,6 +19,7 @@ pub async fn leaderboard(
     State(state): State<SharedState>,
     RequireUser(me): RequireUser,
 ) -> ApiResult<Response> {
+    ensure_dino_stats(&state)?;
     let db = read_db(&state);
     let ranked = ranked_scores(&db);
     let rows: Vec<Value> = ranked
@@ -40,8 +41,26 @@ pub async fn leaderboard(
         "rows": rows,
         "myBest": my_best,
         "myRank": my_rank,
+        "totalScore": db.dino_stats.total_score,
     }))
     .into_response())
+}
+
+/// 首次使用时，用当前所有人的最佳成绩之和作为累计总分的起点。
+/// 之后每提交一局（哪怕没有刷新个人最佳）都会继续累加。
+fn ensure_dino_stats(state: &SharedState) -> ApiResult<()> {
+    let initialized = { read_db(state).dino_stats.initialized };
+    if initialized {
+        return Ok(());
+    }
+    mutate_db(state, |db| {
+        if !db.dino_stats.initialized {
+            db.dino_stats.total_score = db.dino_scores.iter().map(|entry| entry.score).sum();
+            db.dino_stats.initialized = true;
+            db.dino_stats.updated_at = time::iso_utc_from_ms(time::now_ms());
+        }
+    })?;
+    Ok(())
 }
 
 /// `POST /api/dino/score`
@@ -59,7 +78,15 @@ pub async fn submit_score(
         .ok_or_else(|| ApiError::bad_request("score 必须是 0 到 1000000 之间的整数"))?;
 
     // 比较、写入和名次计算在同一个写锁内完成，避免并发提交覆盖最佳成绩。
-    let (best, rank, improved) = mutate_db(&state, |db| {
+    let (best, rank, improved, total) = mutate_db(&state, |db| {
+        // 先补历史基数（如果还没人打开过排行榜），再把这局的分数加进班级总分。
+        if !db.dino_stats.initialized {
+            db.dino_stats.total_score = db.dino_scores.iter().map(|entry| entry.score).sum();
+            db.dino_stats.initialized = true;
+        }
+        db.dino_stats.total_score += score;
+        db.dino_stats.updated_at = time::iso_utc_from_ms(time::now_ms());
+
         let best = if let Some(entry) = db
             .dino_scores
             .iter_mut()
@@ -84,16 +111,16 @@ pub async fn submit_score(
             .iter()
             .position(|entry| entry.user_id == user_id)
             .map(|index| index + 1);
-        (best.0, rank, best.1)
+        (best.0, rank, best.1, db.dino_stats.total_score)
     })?;
 
-    if improved {
-        broadcast(&state, "dino-score");
-    }
+    // 每一局都会改变班级总分，所以不再只在刷新最佳时广播。
+    broadcast(&state, "dino-score");
     Ok(ok_with(json!({
         "best": best,
         "rank": rank,
         "improved": improved,
+        "totalScore": total,
     }))
     .into_response())
 }

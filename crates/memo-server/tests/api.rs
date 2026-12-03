@@ -539,6 +539,56 @@ async fn deleting_user_also_removes_dino_score() {
 }
 
 #[tokio::test]
+async fn dino_total_accumulates_every_run() {
+    let (app, _dir) = test_app_with_dino_scores(vec![json!({
+        "user_id": 3,
+        "score": 100,
+        "updated_at": "2026-01-01T00:00:00Z"
+    })])
+    .await;
+    let student = login(&app, "stu01").await;
+
+    // 首次读取：用现有最佳成绩初始化基数。
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/dino/leaderboard",
+        None,
+        Some(&student),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["totalScore"], 100);
+
+    // 一局 30 分：没有刷新最佳，但也要计入班级总分。
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/dino/score",
+        Some(json!({ "score": 30 })),
+        Some(&student),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["totalScore"], 130);
+    assert_eq!(body["best"], 100);
+    assert_eq!(body["improved"], false);
+
+    // 一局 120 分：刷新最佳，总分继续累加。
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/dino/score",
+        Some(json!({ "score": 120 })),
+        Some(&student),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["totalScore"], 250);
+    assert_eq!(body["best"], 120);
+}
+
+#[tokio::test]
 async fn operation_logs_are_elec_admin_only() {
     let (app, _dir) = test_app().await;
     let sub = login(&app, "sub01").await;

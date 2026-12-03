@@ -52,6 +52,9 @@ const localBest = ref(Number(localStorage.getItem(`classmemo.dino.best.${auth.us
 const rows = ref([])
 const myBest = ref(0)
 const myRank = ref(null)
+// 班级累计总分：全班每一局都累加，默认缩写成 12.3K / 1.2M / 3.4B，点一下看完整数字。
+const totalScore = ref(0)
+const showTotalFull = ref(false)
 const loading = ref(true)
 const submitting = ref(false)
 const submitFailed = ref(false)
@@ -88,6 +91,23 @@ const statusText = computed(() => ({
   over: '本局结束',
 }[status.value]))
 const speedText = computed(() => `速度 ${(speed.value / BASE_SPEED).toFixed(1)}x`)
+const totalText = computed(() => {
+  const value = Math.max(0, totalScore.value)
+  if (showTotalFull.value) return value.toLocaleString('en-US')
+  if (value < 1000) return String(value)
+  const units = [
+    [1e9, 'B'],
+    [1e6, 'M'],
+    [1e3, 'K'],
+  ]
+  for (const [base, suffix] of units) {
+    if (value >= base) {
+      const scaled = (value / base).toFixed(1).replace(/\.0$/, '')
+      return `${scaled}${suffix}`
+    }
+  }
+  return String(value)
+})
 const topRows = computed(() => rows.value.slice(0, 3))
 const restRows = computed(() => rows.value.slice(3))
 
@@ -101,6 +121,7 @@ async function loadLeaderboard() {
     rows.value = Array.isArray(data.rows) ? data.rows : []
     myBest.value = Number(data.myBest || 0)
     myRank.value = data.myRank == null ? null : Number(data.myRank)
+    totalScore.value = Number(data.totalScore || 0)
   } catch (e) {
     if (version === loadVersion) loadError.value = e.message || '排行榜加载失败'
   } finally {
@@ -122,6 +143,7 @@ async function submitScore() {
     const data = await api.post('/api/dino/score', { score: score.value })
     myBest.value = Number(data.best || 0)
     myRank.value = data.rank == null ? null : Number(data.rank)
+    if (data.totalScore != null) totalScore.value = Number(data.totalScore)
     await loadLeaderboard()
   } catch (e) {
     submitted = false
@@ -616,6 +638,20 @@ onBeforeUnmount(() => {
       <div class="dino-best">个人最佳 <b>{{ Math.max(localBest, myBest) }}</b></div>
     </header>
 
+    <section class="card total-card" aria-label="班级累计总分">
+      <div class="total-label">
+        <span>班级累计总分</span>
+        <small>全班每一局分数都累加 · 点数字看完整值</small>
+      </div>
+      <button
+        type="button"
+        class="total-num"
+        :title="showTotalFull ? '点击收起' : '点击查看完整数字'"
+        :aria-label="`班级累计总分 ${totalScore} 分，点击切换缩写`"
+        @click="showTotalFull = !showTotalFull"
+      >{{ totalText }}</button>
+    </section>
+
     <section class="card leaderboard" aria-labelledby="dino-leaderboard-title">
       <div class="leaderboard-head">
         <div>
@@ -715,6 +751,29 @@ onBeforeUnmount(() => {
 .dino-hero p { margin: 6px 0 0; color: var(--text-dim); font-size: 13px; }
 .dino-best { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13px; white-space: nowrap; }
 .dino-best b { color: var(--accent-strong); font-size: 18px; margin-left: 4px; }
+.total-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+.total-label span { display: block; font-size: 13px; color: var(--text-dim); }
+.total-label small { display: block; margin-top: 2px; font-size: 12px; color: var(--text-dim); opacity: .75; }
+.total-num {
+  border: 0;
+  background: none;
+  padding: 0 4px;
+  font: 800 clamp(26px, 5vw, 38px)/1.05 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--accent-strong);
+  cursor: pointer;
+  letter-spacing: -.02em;
+  white-space: nowrap;
+}
+.total-num:active { opacity: .65; }
+.total-num:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 .card { border-radius: 16px; padding: 16px; min-width: 0; }
 .leaderboard { margin-bottom: 16px; }
 .leaderboard h2 { margin: 0; font-size: 18px; }
@@ -824,6 +883,7 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 720px) {
   .dino-hero { align-items: flex-start; flex-direction: column; }
+  .total-card { align-items: flex-start; flex-direction: column; gap: 4px; }
   .leaderboard-head { align-items: flex-start; flex-direction: column; }
   .leaderboard-tools { width: 100%; justify-content: space-between; }
   .podium { grid-template-columns: 1fr; }

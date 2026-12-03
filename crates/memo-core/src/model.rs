@@ -941,6 +941,21 @@ pub struct DinoScore {
     pub extra: Extra,
 }
 
+/// 班级 Dino 累计总分：每一局提交都累加（不只看最佳成绩）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DinoStats {
+    /// 历史所有对局得分之和
+    #[serde(default)]
+    pub total_score: i64,
+    /// 是否已经用现有最佳成绩初始化过基数
+    #[serde(default)]
+    pub initialized: bool,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(flatten, default)]
+    pub extra: Extra,
+}
+
 // ---------------------------------------------------------------- 顶层库
 
 /// `store.json` 的顶层结构。
@@ -982,6 +997,9 @@ pub struct Db {
     pub birthday_wishes: Vec<BirthdayWish>,
     #[serde(default, rename = "dinoScores")]
     pub dino_scores: Vec<DinoScore>,
+    /// 班级累计总分（每局都累加）
+    #[serde(default, rename = "dino_stats")]
+    pub dino_stats: DinoStats,
     /// 未声明的顶层键（保留原样）
     #[serde(flatten, default)]
     pub extra: Extra,
