@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "platform-remote",
+  "description": "远程平台仅授权检查、下载、下载并安装及打开下载目录；不允许直接执行本机已有文件。动态配置 origin 由 Rust 导航白名单约束，安装包另受清单 URL 与 SHA-256 双重校验。",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["https://*:*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-check-client-update",
+    "allow-client-download-and-install",
+    "allow-client-download-only",
+    "allow-client-open-downloads"
+  ]
+}

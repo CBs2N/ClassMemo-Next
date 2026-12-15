@@ -1,0 +1,40 @@
+/* 低性能模式：核显 / 一体机上玻璃拟态的 backdrop-filter 与全屏渐变视差极贵。
+ * App.vue 连续 2 秒测到 <30fps 时给 html 加 data-perf="low"，这里统一降级。
+ * 只关最贵的合成效果，保留配色与布局，不影响可读性。 */
+html[data-perf="low"] body {
+  background-attachment: scroll;
+}
+html[data-perf="low"] body:before,
+html[data-perf="low"] body:after {
+  display: none !important;
+}
+html[data-perf="low"] .card,
+html[data-perf="low"] .subject-card,
+html[data-perf="low"] .sidebar,
+html[data-perf="low"] .topbar,
+html[data-perf="low"] .btn:not(.primary):not(.danger),
+html[data-perf="low"] .input,
+html[data-perf="low"] .textarea,
+html[data-perf="low"] .select,
+html[data-perf="low"] .mask {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-perf="low"] .card,
+html[data-perf="low"] .subject-card {
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .08) !important;
+}
+html[data-perf="low"] .card:before,
+html[data-perf="low"] .subject-card:before {
+  display: none !important;
+}
+/* 玻璃主题在降级模式下用实色背景，避免半透明层叠继续走慢速合成 */
+html[data-perf="low"][data-theme="glass"] .card,
+html[data-perf="low"][data-theme="glass"] .subject-card {
+  background: #f6f9ff !important;
+  border-color: #dfe6f5 !important;
+}
+html[data-perf="low"][data-theme="glass"] .sidebar,
+html[data-perf="low"][data-theme="glass"] .topbar {
+  background: #eef3ff !important;
+}

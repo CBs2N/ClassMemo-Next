@@ -1,0 +1,89 @@
+/* 主题三：简洁平直 —— 瑞士平面设计风：硬边框、零模糊、零阴影，
+ * 悬停用「硬投影」给出反馈，选中态直接反白，性格鲜明。 */
+
+:root[data-theme='flat'] {
+  --bg: #f4f6f9;
+  --bg-grad: #f4f6f9;
+  --panel: #ffffff;
+  --panel-solid: #ffffff;
+  --line: #d9dfe9;
+  --text: #14181f;
+  --text-dim: #5c6572;
+  --accent: #2563eb;
+  --accent-strong: #1741b8;
+  --accent-grad: #2563eb; /* 平直主题不用渐变 */
+  --hover: rgba(37, 99, 235, 0.07);
+  --active-bg: rgba(37, 99, 235, 0.12);
+  --focus-ring: rgba(37, 99, 235, 0.2);
+  --sidebar-bg: #ffffff;
+  --topbar-bg: #ffffff;
+  --input-bg: #ffffff;
+  --input-border: #c8cfda;
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #dc2626;
+  --shadow: none;
+  --shadow-lg: 8px 8px 0 rgba(20, 24, 31, 0.08);
+  --blur: none;
+  --radius: 6px;
+  --radius-sm: 4px;
+}
+
+/* 卡片：1.5px 硬边框，悬停时右上角硬投影（像纸片被垫起来） */
+:root[data-theme='flat'] .card {
+  border: 1.5px solid var(--line);
+  box-shadow: none;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+:root[data-theme='flat'] .card:hover {
+  border-color: var(--accent);
+  box-shadow: 6px 6px 0 rgba(37, 99, 235, 0.14);
+}
+
+/* 按钮：实底直角感，按下有位移 */
+:root[data-theme='flat'] .btn {
+  border-width: 1.5px;
+}
+:root[data-theme='flat'] .btn.primary {
+  background: var(--accent);
+  border: 1.5px solid var(--accent-strong);
+  box-shadow: 3px 3px 0 rgba(23, 65, 184, 0.28);
+}
+:root[data-theme='flat'] .btn.primary:hover {
+  filter: none;
+  background: var(--accent-strong);
+}
+:root[data-theme='flat'] .btn.primary:active {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+
+/* 导航选中 = 实底反白，最直接的平直语言 */
+:root[data-theme='flat'] .nav-item.active {
+  background: var(--accent);
+  color: #fff;
+}
+:root[data-theme='flat'] .nav-item.active .icon {
+  color: #fff;
+}
+
+/* 顶栏/侧栏：实底 + 粗边线 */
+:root[data-theme='flat'] .topbar {
+  border-bottom: 1.5px solid var(--line);
+}
+:root[data-theme='flat'] .sidebar {
+  border-right: 1.5px solid var(--line);
+}
+
+/* 标签改方形 */
+:root[data-theme='flat'] .tag {
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  background: transparent;
+}
+
+/* 标题加粗收紧 */
+:root[data-theme='flat'] .hb-title,
+:root[data-theme='flat'] h2 {
+  letter-spacing: -0.01em;
+}

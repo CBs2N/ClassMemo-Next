@@ -1,0 +1,109 @@
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 环境变量与密钥
+.env
+.env.*
+*.env
+*.env.*
+.envrc
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# IDE 与编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# 测试覆盖率
+coverage/
+.nyc_output/
+
+# 临时文件
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Tauri / Rust
+**/src-tauri/target/
+**/*.rs.bk
+# Rust 锁文件：应用工程必须提交，否则依赖版本不可复现、CI 只能按最新 semver 解析
+#   /Cargo.lock：根 workspace（服务端 memo-server + CLI memo-cli）
+#   /apps/desktop/src-tauri/Cargo.lock：桌面端独立 workspace，同样是应用工程
+# crates/ 下各子 crate（库工程）单独生成的锁文件按惯例不入库
+/crates/**/Cargo.lock
+
+# 生成的页面脚本
+generate_pages.mjs
+
+# 服务端运行时数据：SQLite 库、上传件、备份、自动生成的密钥
+apps/server/data/
+**/.jwt-secret
+**/.jwt-refresh-secret
+**/.dm-key
+
+# 编辑过程中产生的备份文件
+*.bak
+*.bak2
+*.bak-*
+# 构建产物目录（Rust target / 本地临时文件）
+/target/
+
+# 不进版本库：本地工具产物、历史归档与真实数据
+/.codeartsdoer/
+/.resultverify/
+/旧版归档_在线平台/
+/memory/
+/deploy/
+/target/
+docs/部署记录-*.md
+docs/data-model.md
+docs/浮窗*.md
+apps/web/public/qr/
+apps/android/keystore.properties
+apps/android/keystore/
+apps/server/data/
+*.jks
+
+# 导出的会话日志与本地安全报告（含真实凭据，禁止入库）
+/检查Bug修复与功能*.md
+/.arts/
+/.security/
+*.sqlite3-wal
+*.sqlite3-shm
+*-wal
+*-shm
+apps/android/local.properties
+
+# 本机生成物：脚本里带绝对路径，且已被 docs 取代
+generate_pages.mjs
+
+# 第三方对照项目（无许可证 = 保留所有权利）：只作本地对照，绝不入库
+digitalseven/
+
+# 发布产物：客户端安装包不入库（体积大，且应从 GitHub Release 下载）
+apps/web/public/downloads/*.apk
+apps/web/public/downloads/*.exe
+apps/web/public/downloads/*.zip
+apps/desktop/dist/
+apps/android/dist/
+# 站内分发版产物：编译期含服务器地址，绝不入库
+apps/desktop/dist-site/
+apps/android/dist-site/
+target/
+build/

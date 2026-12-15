@@ -1,0 +1,232 @@
+/* 主题一：液态玻璃（双层玻璃）
+ *  1. 底景是略深的液态极光：两层固定渐变随滚动视差漂移；
+ *  2. 窗口是另一种质地的磨砂玻璃：更强的背景模糊、极细波纹和接触阴影，
+ *     看起来像一块玻璃压在流动的底景上，而不是白板浮在彩色背景上；
+ *  3. 小圆按钮只保留玻璃圆环，圆心透明，直接露出它下面的玻璃层。 */
+
+:root[data-theme='glass'] {
+  --bg: #cbd6ef;
+  --bg-grad: linear-gradient(165deg, #d5ddf2 0%, #c7d3ed 48%, #ddd2ed 100%);
+  --panel: rgba(246, 249, 255, 0.46);
+  --panel-solid: rgba(248, 250, 255, 0.76);
+  --line: rgba(255, 255, 255, 0.5);
+  --text: #182038;
+  --text-dim: rgba(24, 32, 56, 0.6);
+  --accent: #4f5dff;
+  --accent-strong: #3743e0;
+  --accent-grad: linear-gradient(135deg, #7a5cff, #3d7bff 55%, #22c8b7);
+  --hover: rgba(255, 255, 255, 0.32);
+  --active-bg: rgba(79, 93, 255, 0.16);
+  --focus-ring: rgba(79, 93, 255, 0.28);
+  --sidebar-bg: rgba(239, 244, 255, 0.38);
+  --topbar-bg: rgba(239, 244, 255, 0.32);
+  --input-bg: rgba(255, 255, 255, 0.48);
+  --input-border: rgba(255, 255, 255, 0.62);
+  --ok: #0e8a46;
+  --warn: #b45309;
+  --danger: #d92d48;
+  --shadow:
+    0 2px 5px rgba(40, 50, 94, 0.07),
+    0 16px 34px -14px rgba(45, 52, 102, 0.28);
+  --shadow-lg:
+    0 4px 10px rgba(40, 50, 94, 0.08),
+    0 30px 64px -20px rgba(45, 52, 102, 0.36);
+  --blur: blur(26px) saturate(145%);
+  --radius: 20px;
+  --radius-sm: 12px;
+}
+
+/* ---- 极光背景：两层光斑，滚动视差由 --scroll-p 驱动（App.vue 写入） ---- */
+:root[data-theme='glass'] body {
+  position: relative;
+}
+:root[data-theme='glass'] body::before,
+:root[data-theme='glass'] body::after {
+  content: '';
+  position: fixed;
+  left: -15%;
+  right: -15%;
+  top: -30%;
+  height: 160%;
+  z-index: -1;
+  pointer-events: none;
+}
+:root[data-theme='glass'] body::before {
+  background:
+    radial-gradient(46rem 30rem at 18% 22%, rgba(116, 82, 246, 0.4), transparent 62%),
+    radial-gradient(42rem 30rem at 85% 12%, rgba(52, 111, 239, 0.36), transparent 60%),
+    radial-gradient(40rem 32rem at 68% 78%, rgba(24, 181, 169, 0.3), transparent 62%);
+  transform: translate3d(0, calc(var(--scroll-p, 0) * -0.06px), 0);
+}
+:root[data-theme='glass'] body::after {
+  background:
+    radial-gradient(36rem 26rem at 42% 55%, rgba(244, 116, 185, 0.28), transparent 60%),
+    radial-gradient(34rem 26rem at 8% 82%, rgba(246, 161, 79, 0.23), transparent 62%),
+    radial-gradient(30rem 22rem at 92% 55%, rgba(139, 105, 242, 0.27), transparent 60%);
+  transform: translate3d(0, calc(var(--scroll-p, 0) * -0.13px), 0);
+}
+
+/* ---- 上层窗口：磨砂玻璃 + 极细波纹 ----
+ * 底景负责流动，窗口负责漫反射。近处接触阴影 + 远处环境阴影让窗口
+ * 像真的压在底景上；内外两道亮边模拟玻璃厚度，不用大面积白色遮光。 */
+:root[data-theme='glass'] .card,
+:root[data-theme='glass'] .subject-card {
+  position: relative;
+  background:
+    linear-gradient(125deg, rgba(255, 255, 255, 0.55), rgba(244, 248, 255, 0.34) 52%, rgba(232, 238, 252, 0.42));
+  backdrop-filter: blur(26px) saturate(145%);
+  -webkit-backdrop-filter: blur(26px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow:
+    0 2px 5px rgba(40, 50, 94, 0.07),
+    0 16px 34px -14px rgba(45, 52, 102, 0.3),
+    0 34px 70px -42px rgba(45, 52, 102, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(91, 105, 153, 0.08);
+}
+/* 斜向细波纹 + 左上角柔光：只改变表面质感，不盖住正文。 */
+:root[data-theme='glass'] .card::before,
+:root[data-theme='glass'] .subject-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(118deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.03) 32%, transparent 48%),
+    repeating-linear-gradient(112deg, rgba(255, 255, 255, 0.1) 0 1px, transparent 1px 10px);
+}
+
+:root[data-theme='glass'] .sidebar,
+:root[data-theme='glass'] .topbar {
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+}
+:root[data-theme='glass'] .sidebar {
+  border-right-color: rgba(255, 255, 255, 0.48);
+  box-shadow: 10px 0 34px -26px rgba(44, 53, 100, 0.52);
+}
+:root[data-theme='glass'] .topbar {
+  border-bottom-color: rgba(255, 255, 255, 0.46);
+  box-shadow: 0 10px 28px -24px rgba(44, 53, 100, 0.6);
+}
+
+/* ---- 镂空小圈：圆心不铺实色，只留一圈有厚度的玻璃边 ---- */
+:root[data-theme='glass'] .topbar .icon-btn,
+:root[data-theme='glass'] .date-hero .nav-btn,
+:root[data-theme='glass'] .subject-card .done-mark:not(.checked) {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 2px 7px rgba(45, 52, 102, 0.13),
+    inset 0 0 0 1px rgba(74, 87, 137, 0.16),
+    inset 0 1px 1px rgba(255, 255, 255, 0.58);
+}
+:root[data-theme='glass'] .topbar .icon-btn {
+  border-radius: 50%;
+}
+/* 完成圈落在浅色磨砂窗口上，内圈需要一点深灰才能看清“孔”的边界。 */
+:root[data-theme='glass'] .subject-card .done-mark:not(.checked) {
+  border: 1.5px solid rgba(61, 72, 112, 0.38);
+  box-shadow:
+    0 2px 6px rgba(45, 52, 102, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.62),
+    inset 0 1px 2px rgba(63, 73, 113, 0.08);
+}
+:root[data-theme='glass'] .topbar .icon-btn:hover,
+:root[data-theme='glass'] .date-hero .nav-btn:hover,
+:root[data-theme='glass'] .subject-card .done-mark:not(.checked):hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 3px 10px rgba(45, 52, 102, 0.17),
+    inset 0 0 0 1px rgba(79, 93, 255, 0.2),
+    inset 0 1px 1px rgba(255, 255, 255, 0.7);
+}
+/* 默认字母头像也改成玻璃环；有照片的头像仍完整显示照片。 */
+:root[data-theme='glass'] .topbar .avatar.tiny:has(.letter) {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 2px 7px rgba(45, 52, 102, 0.13),
+    inset 0 0 0 1px rgba(74, 87, 137, 0.14);
+}
+:root[data-theme='glass'] .topbar .avatar.tiny:has(.letter) .letter {
+  color: var(--accent-strong);
+}
+:root[data-theme='glass'] .topbar .user-chip {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+}
+
+/* 玻璃质感只给普通按钮：主按钮/危险按钮必须保住自己的实色背景，
+   否则白字落在白色玻璃底上完全看不清（保存/删除都中过招）。
+   底色/描边用全局统一的次按钮风格（浅灰实底），玻璃只保留模糊质感，
+   避免弹窗里“白底按钮落在白底弹窗上”一片糊。 */
+:root[data-theme='glass'] .btn:not(.primary):not(.danger):not(.ghost) {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+:root[data-theme='glass'] .btn.primary {
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: var(--accent-grad);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(61, 93, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+:root[data-theme='glass'] .btn.danger {
+  background: var(--danger);
+  color: #fff;
+}
+:root[data-theme='glass'] .nav-item.active {
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65), 0 4px 14px rgba(35, 48, 96, 0.1);
+}
+:root[data-theme='glass'] .input,
+:root[data-theme='glass'] .textarea,
+:root[data-theme='glass'] .select {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* ---- 弹窗 / 作业完成结算画面：与深色遮罩是两种明确质感 ----
+ * 遮罩（点击关闭的区域）保留深色半透明 + 模糊，背后的页面朦胧透出；
+ * 弹窗本体用不透明实底浅色，不再是半透明玻璃叠阴影显脏。 */
+:root[data-theme='glass'] .box,
+:root[data-theme='glass'] .wrap .card {
+  background: #fbfcff;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 24px 60px rgba(20, 30, 60, 0.24);
+}
+/* 实底弹窗不再需要玻璃卡片的斜向高光 */
+:root[data-theme='glass'] .wrap .card::before {
+  display: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme='glass'] {
+    --panel: rgba(246, 249, 255, 0.94);
+    --panel-solid: #f8faff;
+    --sidebar-bg: rgba(239, 244, 255, 0.96);
+    --topbar-bg: rgba(239, 244, 255, 0.96);
+    --blur: none;
+  }
+  :root[data-theme='glass'] body::before,
+  :root[data-theme='glass'] body::after {
+    display: none;
+  }
+  :root[data-theme='glass'] .card,
+  :root[data-theme='glass'] .subject-card,
+  :root[data-theme='glass'] .sidebar,
+  :root[data-theme='glass'] .topbar,
+  :root[data-theme='glass'] .btn:not(.primary):not(.danger):not(.ghost),
+  :root[data-theme='glass'] .input,
+  :root[data-theme='glass'] .textarea,
+  :root[data-theme='glass'] .select {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

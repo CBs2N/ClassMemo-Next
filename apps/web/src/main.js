@@ -1,0 +1,17 @@
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import App from './App.vue'
+import router from './router'
+
+import './styles/production.css'
+import './legacy/styles.js'
+import './styles/avatar.css'
+import './styles/perf.css'
+
+createApp(App).use(createPinia()).use(router).mount('#app')
+
+// 离线能力只在生产构建里注册（开发服务器带 HMR，缓存会碍事）。
+// 注册失败静默忽略：老 WebView / 非安全上下文都会直接拒绝。
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {})
+}

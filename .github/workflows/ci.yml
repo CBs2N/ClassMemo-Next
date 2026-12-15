@@ -1,0 +1,111 @@
+name: CI
+
+permissions:
+  contents: read
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Test
+        run: pnpm test
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test workspace
+        run: cargo test --workspace
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Android SDK：runner 镜像自带 SDK 与 cmdline-tools，直接用官方 sdkmanager 装齐组件。
+      # 不再使用第三方 setup-android action——它曾在 runner 上安装失败，
+      # 导致后面的单测步骤被整段 skip，Android 单测实际上从未真正跑过。
+      - name: Prepare Android SDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            SDK_ROOT="$RUNNER_TEMP/android-sdk"
+            mkdir -p "$SDK_ROOT"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            # 兜底：从 Google 直链装官方 cmdline-tools，仍然不依赖第三方 action
+            TOOLS_ZIP="$RUNNER_TEMP/cmdline-tools.zip"
+            curl -fsSL --retry 3 -o "$TOOLS_ZIP" \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+            python3 -m zipfile -e "$TOOLS_ZIP" "$SDK_ROOT/cmdline-tools/latest"
+            mv "$SDK_ROOT/cmdline-tools/latest/cmdline-tools"/* "$SDK_ROOT/cmdline-tools/latest/"
+            rmdir "$SDK_ROOT/cmdline-tools/latest/cmdline-tools"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          "$SDKMANAGER" --version
+          # 先接受许可，否则安装缺失组件时会卡在交互确认
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          # 与 apps/android/app/build.gradle.kts 对齐：compileSdk 35 / buildTools 35.0.0
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          # 与 scripts/build-android.ps1 对齐：local.properties 用正斜杠写 sdk.dir
+          printf 'sdk.dir=%s\n' "${SDK_ROOT//\\//}" > apps/android/local.properties
+      # Gradle 发行版：wrapper 的 distributionUrl 指向第三方镜像且 networkTimeout 只有 10s，
+      # 在 runner 上容易下载中断。这里从 Gradle 官方 CDN 预置同版本发行版，
+      # 目录名 = base36(md5(distributionUrl))，与 wrapper 的寻址规则一致，并校验 SHA-256。
+      # 预置失败不阻断构建：wrapper 会回退到自己的下载地址。
+      - name: Prepare Gradle distribution
+        run: |
+          set -euo pipefail
+          GRADLE_VERSION=8.11.1
+          GRADLE_SHA256=f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
+          DIST_HASH=eac4u065zwes5phgltp5f9b9e
+          DIST_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists/gradle-${GRADLE_VERSION}-bin/${DIST_HASH}"
+          ZIP="$DIST_DIR/gradle-${GRADLE_VERSION}-bin.zip"
+          mkdir -p "$DIST_DIR"
+          if [ ! -f "$ZIP.ok" ]; then
+            if curl -fsSL --retry 3 --connect-timeout 20 -o "$ZIP" \
+                 "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" \
+               && echo "${GRADLE_SHA256}  ${ZIP}" | sha256sum -c - > /dev/null 2>&1; then
+              python3 -m zipfile -e "$ZIP" "$DIST_DIR"
+              touch "$ZIP.ok"
+            else
+              rm -f "$ZIP"
+              echo "预置 Gradle 发行版失败，回退到 wrapper 自带的下载地址"
+            fi
+          fi
+      - name: Grant Gradle wrapper permission
+        working-directory: apps/android
+        run: chmod +x gradlew
+      - name: Run Android unit tests
+        working-directory: apps/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon

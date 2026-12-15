@@ -1,0 +1,5 @@
+{
+  "*.{vue,ts,js,jsx,tsx,mjs,cjs}": "eslint",
+  "*.{css,vue}": "stylelint",
+  "*.{json,md,html,yaml,yml}": "prettier --check"
+}

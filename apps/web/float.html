@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>课表悬浮窗</title>
+    <style>
+      /* 浮窗是透明窗口：body 必须透明，且不能出现滚动条。
+       * height:100% 是必需的 —— 右键菜单绝对定位在卡片下方，如果 body 高度只等于
+       * 卡片内容高度，超出部分会被 overflow:hidden 裁掉（菜单打开后窗口已放大也看不见）。 */
+      html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; height: 100%; }
+      body { font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; }
+      #app { background: transparent; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/float/main.js"></script>
+  </body>
+</html>

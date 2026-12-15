@@ -1,0 +1,4 @@
+packages:
+  - apps/*
+  # 桌面端 UI 是独立包：根安装必须带上它，否则 CI 的 typecheck 拿不到 vite 类型
+  - apps/desktop/ui
