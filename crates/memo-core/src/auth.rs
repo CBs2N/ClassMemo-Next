@@ -4,7 +4,55 @@ use crate::model::{PublicUser, User};
 use crate::positions;
 
 /// bcrypt cost 因子。**不能改** —— 改了老账号全部无法登录。
+///
+/// 老账号（cost 10）不能重新散列（用户记不住密码），所以这里的常量永远保持 10；
+/// 提高强度靠**渐进重哈希**：登录成功时发现散列的 cost 低于
+/// [`BCRYPT_COST_NEXT`]，就用新 cost 重算一遍并覆盖（见 `needs_rehash`）。
 const BCRYPT_COST: u32 = 10;
+
+/// 目标 bcrypt cost（渐进重哈希的目标值）。
+///
+/// 老散列（cost 10）在**登录成功**后才升级，不会在改密码/建号时立刻生效，
+/// 因此不会让任何老账号突然无法登录。
+pub const BCRYPT_COST_NEXT: u32 = 12;
+
+/// 从 bcrypt 散列里解析出 cost；解析不出来返回 `None`。
+///
+/// bcrypt 散列格式：`$2b$12$<22 字符盐><31 字符散列>`，
+/// cost 是 `$` 分段后的第 3 段。
+pub fn bcrypt_cost_of(hash: &str) -> Option<u32> {
+    let mut seg = hash.split('$');
+    // 第 1 段是 `$` 之前的空串，第 2 段是版本号（`2a`/`2b`/`2y`），第 3 段是 cost。
+    seg.next()?;
+    let version = seg.next()?;
+    if !version.starts_with('2') {
+        return None;
+    }
+    let cost: u32 = seg.next()?.parse().ok()?;
+    // bcrypt 只接受 4~31；越界说明不是合法散列，按"解析失败"处理。
+    if !(4..=31).contains(&cost) {
+        return None;
+    }
+    Some(cost)
+}
+
+/// 散列是否需要按目标 cost 重算。
+///
+/// * cost 低于 `BCRYPT_COST_NEXT` → `true`（登录成功后重算并覆盖）；
+/// * cost 已达标 → `false`；
+/// * **解析失败 → `false`**：宁可漏一次升级，也不能把坏散列判成"要重算"
+///   而在登录路径上做无谓的 bcrypt 开销。
+pub fn needs_rehash(hash: &str) -> bool {
+    match bcrypt_cost_of(hash) {
+        Some(cost) => cost < BCRYPT_COST_NEXT,
+        None => false,
+    }
+}
+
+/// 按指定 cost 生成密码散列（渐进重哈希用）。
+pub fn hash_pwd_with_cost(pwd: &str, cost: u32) -> Result<String, bcrypt::BcryptError> {
+    bcrypt::hash(pwd, cost)
+}
 
 /// 生成随机密码：8 位，去掉易混淆字符（0/O/o/1/l/I）
 const PW_CHARS: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -47,6 +95,32 @@ pub fn verify_pwd(pwd: &str, hash: &str) -> bool {
 /// 未知账号专用：跑一次与真实校验同量级的 bcrypt（结果恒为 false）
 pub fn verify_pwd_dummy(pwd: &str) -> bool {
     let _ = bcrypt::verify(pwd, DUMMY_HASH.as_str());
+    false
+}
+
+/// 目标 cost（`BCRYPT_COST_NEXT`）的等价耗时散列。
+///
+/// 渐进重哈希期间，库里同时存在 cost 10 与 cost 12 两种散列。
+/// 为了让「未知账号」「已知账号密码错」「已知账号密码对」三条路径的
+/// bcrypt 开销**完全一致**（避免用响应时间枚举账号），登录路径固定做
+/// **两次** bcrypt，代价组合恒为 {旧 cost, 新 cost}：
+///
+/// | 场景 | 第一次 | 第二次 | 总代价 |
+/// | --- | --- | --- | --- |
+/// | 未知账号 | dummy@12 | dummy@10 | t12 + t10 |
+/// | 已知·错密码·cost10 | verify@10 | dummy@12 | t10 + t12 |
+/// | 已知·错密码·cost12 | verify@12 | dummy@10 | t12 + t10 |
+/// | 已知·对密码·cost10 | verify@10 | 重哈希@12 | t10 + t12 |
+/// | 已知·对密码·cost12 | verify@12 | dummy@10 | t12 + t10 |
+///
+/// 全部落在 t12 + t10，**没有可区分的时序差异**。
+static DUMMY_HASH_NEXT: once_cell::sync::Lazy<String> = once_cell::sync::Lazy::new(|| {
+    bcrypt::hash("classmemo-timing-dummy-next", BCRYPT_COST_NEXT).unwrap_or_default()
+});
+
+/// 未知账号专用：跑一次**目标 cost** 的 bcrypt（结果恒为 false）
+pub fn verify_pwd_dummy_next(pwd: &str) -> bool {
+    let _ = bcrypt::verify(pwd, DUMMY_HASH_NEXT.as_str());
     false
 }
 
@@ -107,6 +181,37 @@ mod tests {
         assert!(h.starts_with("$2"));
         assert!(verify_pwd("test1234", &h));
         assert!(!verify_pwd("wrong", &h));
+    }
+
+    /// 老散列（cost 10）必须被判定为"需要重算"。
+    #[test]
+    fn needs_rehash_detects_legacy_cost() {
+        let h = hash_pwd("test1234").unwrap();
+        assert!(h.starts_with("$2b$10$"), "老散列应为 cost 10：{h}");
+        assert!(needs_rehash(&h), "cost 10 低于目标 12，应触发重算");
+    }
+
+    /// 目标 cost 的散列：不再重算，且 hash→verify 往返成立。
+    #[test]
+    fn needs_rehash_accepts_target_cost() {
+        let h = hash_pwd_with_cost("test1234", BCRYPT_COST_NEXT).unwrap();
+        assert!(h.starts_with("$2b$12$"), "散列应带目标 cost：{h}");
+        assert!(!needs_rehash(&h), "已达目标 cost，不应再重算");
+        // hash→verify 往返：新散列必须还能验出原密码
+        assert!(verify_pwd("test1234", &h));
+        assert!(!verify_pwd("wrong-pwd", &h));
+    }
+
+    /// 非法散列一律判"不用重算"，避免在登录路径上做无谓的 bcrypt。
+    #[test]
+    fn needs_rehash_rejects_invalid_hash() {
+        assert!(!needs_rehash(""));
+        assert!(!needs_rehash("not-a-hash"));
+        assert!(!needs_rehash("$2b$abc$xxxxxxxxxxxxxxxxxxxxxxx")); // cost 段不是数字
+        assert!(!needs_rehash("$2b$99$xxxxxxxxxxxxxxxxxxxxxxx")); // cost 越界（>31）
+        assert!(!needs_rehash("$2b$02$xxxxxxxxxxxxxxxxxxxxxxx")); // cost 越界（<4）
+        assert!(!needs_rehash("$1$xxxxxxxxxxxxxxxxxxxxxxx")); // 不是 bcrypt 版本
+        assert!(!needs_rehash("$2b$")); // 段数不够
     }
 
     #[test]

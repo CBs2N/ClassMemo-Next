@@ -404,18 +404,16 @@ fn new_message(
 }
 
 /// 把收到的消息标记成已读
-fn mark_read(state: &SharedState, ids: &[i64]) {
+fn mark_read(db: &mut Db, ids: &[i64]) {
     if ids.is_empty() {
         return;
     }
     let now = time::now_str();
-    let _ = state.store.mutate(|db| {
-        for m in db.messages.iter_mut() {
-            if ids.contains(&m.id) && !is_read(m) {
-                set_read_at(m, &now);
-            }
+    for m in &mut db.messages {
+        if ids.contains(&m.id) && !is_read(m) {
+            set_read_at(m, &now);
         }
-    });
+    }
 }
 
 // ---------------------------------------------------------------- 路由
@@ -593,8 +591,6 @@ pub async fn thread(
         .filter(|m| m.to == user.id && !is_read(m))
         .map(|m| m.id)
         .collect();
-    mark_read(&state, &to_mark);
-
     let first = &msgs[0];
     let anon_to_me = first.anonymous && first.to == user.id;
     let (anonymous, blocked, blocked_me, other_name, can_reveal) = {
@@ -645,6 +641,10 @@ pub async fn thread(
         }));
     }
 
+    // 完整读出所有消息后再更新已读；写入失败不能返回成功。
+    if !to_mark.is_empty() {
+        mutate_db(&state, |db| mark_read(db, &to_mark))?;
+    }
     Ok(Json(json!({
         "thread": thread,
         "anonymous": anonymous,
@@ -696,6 +696,7 @@ pub async fn send(
         &to,
         &text,
         truthy(body.get("anonymous")),
+        &[],
     )
 }
 
@@ -755,9 +756,7 @@ pub async fn send_to_thread(
             .map(|m| m.id)
             .collect()
     };
-    mark_read(&state, &to_mark);
-
-    deliver_message(&state, &user, &other, &text, anonymous)
+    deliver_message(&state, &user, &other, &text, anonymous, &to_mark)
 }
 
 /// 真正落地一条悄悄话（新开会话和回复都走这里）
@@ -767,6 +766,7 @@ fn deliver_message(
     to: &User,
     text: &str,
     anonymous: bool,
+    to_mark: &[i64],
 ) -> ApiResult<Response> {
     // 我拉黑了对方 → 不能发；对方拉黑了我 → 也不暴露"被拉黑"，统一说发送失败
     if blocked_ids(me).contains(&to.id) {
@@ -812,6 +812,8 @@ fn deliver_message(
         let id = db.next_id("messages");
         let mut m = new_message(id, me.id, to.id, &thread, text, anonymous, now);
         encrypt_body(state, &mut m)?;
+        // 回复和已读状态一起提交，发送失败不会单独清掉未读消息。
+        mark_read(db, to_mark);
         db.messages.push(m.clone());
         Ok(m)
     })??;
@@ -1123,7 +1125,7 @@ pub async fn import(
     };
 
     let now = time::now_str();
-    let (added, skipped, skipped_foreign, total) = mutate_db(
+    let (added, skipped, skipped_foreign, total) = try_mutate_db(
         &state,
         |db| -> ApiResult<(usize, usize, usize, usize)> {
             /* 去重键用 JSON 拼 [文本, 时间]：文本里可能有任何字符，
@@ -1432,16 +1434,16 @@ pub fn collect_dm_reports(state: &SharedState) -> Vec<Value> {
 /// `routes/admin.rs` 的 `POST /api/admin/dm-reports/:id/done` 用它。
 /// 返回消息是否存在（不存在时调用方回 404）。
 #[allow(dead_code)]
-pub fn mark_report_done(state: &SharedState, msg_id: i64) -> bool {
-    let mut found = false;
-    let _ = state.store.mutate(|db| {
+pub fn mark_report_done(state: &SharedState, msg_id: i64) -> ApiResult<bool> {
+    mutate_db(state, |db| {
         if let Some(m) = db.messages.iter_mut().find(|m| m.id == msg_id) {
             m.extra
                 .insert("reportHandled".to_string(), Value::Bool(true));
-            found = true;
+            true
+        } else {
+            false
         }
-    });
-    found
+    })
 }
 
 // ---------------------------------------------------------------- 辅助
@@ -1492,6 +1494,29 @@ fn parse_edit_time_ms(s: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_reply_keeps_snapshot_unread_and_success_marks_only_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = memo_core::store::Store::open(dir.path()).unwrap();
+        store.mutate(|db| {
+            for id in 1..=2 {
+                db.messages.push(new_message(id, 1, 2, "t", "消息", false, 1));
+            }
+        }).unwrap();
+        let failed: Result<(), ()> = store.try_mutate(|db| {
+            mark_read(db, &[1]);
+            Err(())
+        }).unwrap();
+        assert!(failed.is_err());
+        assert!(!is_read(&store.read().messages[0]));
+        store.mutate(|db| mark_read(db, &[1])).unwrap();
+        drop(store);
+        let reopened = memo_core::store::Store::open(dir.path()).unwrap();
+        let db = reopened.read();
+        assert!(is_read(&db.messages[0]));
+        assert!(!is_read(&db.messages[1]));
+    }
 
     #[test]
     fn thread_id_is_16_hex_and_stable() {

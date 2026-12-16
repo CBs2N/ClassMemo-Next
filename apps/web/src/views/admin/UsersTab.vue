@@ -70,6 +70,7 @@ function genderText(g) {
 async function setGender(u, gender) {
   try {
     await api.post('/api/admin/set-gender', { userId: u.id, gender })
+    u.gender = gender
     ui.toast('已修改 ' + u.display_name + ' 的性别')
   } catch (e) {
     ui.toast(e.message, 'err')
@@ -338,9 +339,9 @@ onMounted(() => {
             <td class="ops">
               <div class="ops-row">
                 <button v-if="auth.isSuper" class="btn danger sm" @click="resetUser(u)">重置</button>
-                <button v-if="auth.isSuper && (u.roleLevel || 0) < 2" class="btn sm" @click="openRole(u)">设权限</button>
+                <button v-if="auth.isSuper && (u.role_level || 0) < 2" class="btn sm" @click="openRole(u)">设权限</button>
                 <button
-                  v-if="auth.isSuper && u.id !== auth.user.id && (u.roleLevel || 0) < 2"
+                  v-if="auth.isSuper && u.id !== auth.user.id && (u.role_level || 0) < 2"
                   class="btn danger sm"
                   @click="openDelete(u)"
                 >删除</button>
@@ -488,20 +489,25 @@ onMounted(() => {
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
+
 .section-title {
   font-size: 15px;
   font-weight: 800;
 }
+
 .table-wrap {
   overflow-x: auto;
   margin-bottom: 16px;
 }
+
 .nowrap {
   white-space: nowrap;
 }
+
 .center {
   text-align: center;
 }
+
 /* 操作列：按钮排版交给内层 .ops-row。
  * 之前直接给 <td> 设 display:flex，单元格就不再是表格单元格了 ——
  * 浏览器给这一行算高度时按 flex 容器算，行与行之间的分割线因此错位断开。 */
@@ -512,27 +518,33 @@ onMounted(() => {
   white-space: nowrap;
   align-items: center;
 }
+
 .ops-row .btn {
   padding-left: 8px;
   padding-right: 8px;
 }
+
 .gender-sel {
   width: auto;
   padding: 3px 8px;
   font-size: 12.5px;
 }
+
 .seen-cell {
   font-size: 12px;
   color: var(--text-dim);
   cursor: default;
 }
+
 .tag.dim {
   background: var(--hover);
   color: var(--text-dim);
 }
+
 .limits {
   margin-top: 8px;
 }
+
 .tip {
   font-size: 12.5px;
   color: var(--text-dim);
@@ -543,26 +555,32 @@ onMounted(() => {
   margin: 10px 0;
   line-height: 1.7;
 }
+
 .msg {
   margin-top: 10px;
   font-size: 13px;
   color: var(--danger);
 }
+
 .msg.ok {
   color: var(--ok);
 }
+
 .msg.err {
   color: var(--danger);
 }
+
 .btn.wide {
   width: 100%;
   margin-top: 12px;
 }
+
 .pwd {
   flex: 1;
   font-size: 18px;
   font-family: ui-monospace, Consolas, monospace;
 }
+
 .field {
   margin-bottom: 12px;
 }

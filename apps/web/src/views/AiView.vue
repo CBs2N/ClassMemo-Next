@@ -81,6 +81,7 @@ import { api, withBase } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import { useUiStore } from '../stores/ui'
 import { renderMarkdown } from './ai/md'
+import { clearAiHistory, loadAiHistory, saveAiHistory } from './ai/history'
 
 function openEntertainment(event) {
   if (typeof window.__TAURI_INTERNALS__?.invoke === 'function') {
@@ -114,7 +115,9 @@ let activeController = null
 let renderRaf = 0
 let disposed = false
 
-const hKey = () => 'ai-history-' + (auth.user ? auth.user.username : 'anon')
+// AI 聊天记录存 IndexedDB，键名 ai-history:<用户名>（见 ai/history.js）。
+// 聊天正文是敏感内容：localStorage 明文可见、还只有 5MB 配额，都不合适。
+const hUser = () => (auth.user ? auth.user.username : 'anon')
 const mKey = () => 'ai-model-' + (auth.user ? auth.user.username : 'anon')
 
 const canChat = computed(() => !!auth.user && enabled.value)
@@ -172,23 +175,23 @@ watchEffect(() => {
 })
 
 // —— 本机聊天记录 ——
-function loadHistory() {
+async function loadHistory() {
+  let arr = []
   try {
-    const arr = JSON.parse(localStorage.getItem(hKey()) || '[]')
-    history.value = Array.isArray(arr)
-      ? arr
-          .filter(
-            (m) =>
-              m &&
-              (m.role === 'user' || m.role === 'assistant') &&
-              typeof m.content === 'string' &&
-              m.content,
-          )
-          .slice(-MAX_KEEP)
-      : []
+    // 一次性迁移：老的 localStorage 记录搬进 IndexedDB，搬完删掉老键（别让用户丢历史）
+    arr = await loadAiHistory(hUser())
   } catch (_) {
-    history.value = []
+    arr = []
   }
+  history.value = arr
+    .filter(
+      (m) =>
+        m &&
+        (m.role === 'user' || m.role === 'assistant') &&
+        typeof m.content === 'string' &&
+        m.content,
+    )
+    .slice(-MAX_KEEP)
   // 历史不会在流式过程中变化：载入时渲染一次并缓存，避免 v-for 重复解析。
   messages.value = history.value.map((m) => {
     const message = { ...m }
@@ -198,12 +201,15 @@ function loadHistory() {
     return message
   })
 }
-function saveHistory() {
+async function saveHistory() {
+  if (history.value.length > MAX_KEEP) history.value = history.value.slice(-MAX_KEEP)
   try {
-    if (history.value.length > MAX_KEEP) history.value = history.value.slice(-MAX_KEEP)
-    localStorage.setItem(hKey(), JSON.stringify(history.value))
+    const saved = await saveAiHistory(hUser(), history.value)
+    if (!saved) ui.toast('聊天记录保存失败；本次会话仍可继续，但刷新后可能丢失。', 'err')
+    return saved
   } catch (_) {
-    /* 隐私模式等写入失败：仅影响持久化，不影响本次使用 */
+    ui.toast('聊天记录保存失败；本次会话仍可继续，但刷新后可能丢失。', 'err')
+    return false
   }
 }
 async function clearHistory() {
@@ -213,11 +219,17 @@ async function clearHistory() {
     return
   }
   if (!(await ui.confirm('确定清空本机保存的全部聊天记录吗？此操作不可恢复。', true))) return
+  try {
+    if (!(await clearAiHistory(hUser()))) {
+      ui.toast('聊天记录清空失败，请稍后重试。', 'err')
+      return
+    }
+  } catch (_) {
+    ui.toast('聊天记录清空失败，请稍后重试。', 'err')
+    return
+  }
   history.value = []
   messages.value = []
-  try {
-    localStorage.removeItem(hKey())
-  } catch (_) {}
   ui.toast('聊天记录已清空')
 }
 
@@ -250,7 +262,7 @@ async function send() {
 
   messages.value.push({ role: 'user', content: text })
   history.value.push({ role: 'user', content: text, at: Date.now() })
-  saveHistory()
+  await saveHistory()
 
   // 流式阶段只显示纯文本；结束后才渲染一次 Markdown，避免表格/代码块闪烁。
   const msg = { role: 'assistant', text: '', content: '', streaming: true, error: false }
@@ -353,7 +365,7 @@ async function send() {
           msg.content = full
           msg.html = renderMarkdown(full) // 完成时只渲染一次并缓存
           history.value.push({ role: 'assistant', content: full, at: Date.now() })
-          saveHistory()
+          await saveHistory()
         } else {
           msg.error = true
           msg.content = '（AI 没有返回内容，请稍后再试）'
@@ -387,7 +399,7 @@ const CHIPS = [
 onMounted(async () => {
   document.addEventListener('click', onDocClick, true)
   document.addEventListener('keydown', onDocKey)
-  if (auth.user) loadHistory()
+  if (auth.user) await loadHistory()
   try {
     const st = await api.get('/api/ai/status')
     models.value = Array.isArray(st.models) ? st.models : []
@@ -519,6 +531,7 @@ onBeforeUnmount(() => {
   height: calc(100vh - 150px);
   min-height: 420px;
 }
+
 .ai-head {
   display: flex;
   align-items: center;
@@ -526,11 +539,13 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
+
 .ai-title {
   font-size: 20px;
   font-weight: 900;
   letter-spacing: 1px;
 }
+
 .ai-sub {
   font-size: 12px;
   color: var(--text-dim);
@@ -549,14 +564,17 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 14px;
 }
+
 .ai-row {
   display: flex;
   gap: 10px;
   align-items: flex-start;
 }
+
 .ai-row.me {
   flex-direction: row-reverse;
 }
+
 .ai-avatar {
   flex: 0 0 34px;
   width: 34px;
@@ -568,6 +586,7 @@ onBeforeUnmount(() => {
   font-size: 18px;
   background: var(--active-bg);
 }
+
 .ai-bubble {
   max-width: 76%;
   padding: 10px 14px;
@@ -580,28 +599,34 @@ onBeforeUnmount(() => {
   word-break: break-word;
   box-shadow: var(--shadow);
 }
+
 .ai-row.me .ai-bubble {
   background: var(--accent-grad);
   color: #fff;
 }
+
 .ai-bubble.err {
   background: color-mix(in srgb, var(--danger) 12%, var(--panel-solid));
   color: var(--danger);
   border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line));
 }
+
 .cursor {
   display: inline-block;
   color: var(--accent);
   animation: blink 1s step-end infinite;
 }
+
 .ai-row.me .cursor {
   color: #fff;
 }
+
 @keyframes blink {
   50% {
     opacity: 0;
   }
 }
+
 .ai-empty {
   margin: auto;
   text-align: center;
@@ -609,6 +634,7 @@ onBeforeUnmount(() => {
   font-size: 14px;
   line-height: 2;
 }
+
 .ai-empty .small {
   font-size: 12px;
 }
@@ -617,6 +643,7 @@ onBeforeUnmount(() => {
 .ai-model-wrap {
   position: relative;
 }
+
 .ai-model-btn {
   display: inline-flex;
   align-items: center;
@@ -635,40 +662,50 @@ onBeforeUnmount(() => {
     border-color 0.15s,
     box-shadow 0.15s;
 }
+
 .ai-model-btn:hover {
   border-color: var(--accent);
 }
+
 .ai-model-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
 .ai-model-btn[aria-expanded='true'] {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--active-bg);
 }
+
 /* 只有一个模型时退化成静态标签，别让人以为点了会有菜单 */
 .ai-model-wrap.single .ai-model-btn {
   cursor: default;
 }
+
 .ai-model-wrap.single .ai-model-btn:hover {
   border-color: var(--line);
 }
+
 .ai-model-ico {
   font-size: 14px;
 }
+
 .ai-model-cur {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .ai-model-caret {
   font-size: 10px;
   color: var(--text-dim);
   transition: transform 0.15s;
 }
+
 .ai-model-btn[aria-expanded='true'] .ai-model-caret {
   transform: rotate(180deg);
 }
+
 .ai-model-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -683,8 +720,9 @@ onBeforeUnmount(() => {
   border-radius: 14px;
   box-shadow: var(--shadow-lg);
   padding: 6px;
-  animation: fadeUp 0.16s ease both;
+  animation: fade-up 0.16s ease both;
 }
+
 .ai-model-item {
   display: flex;
   align-items: center;
@@ -699,19 +737,23 @@ onBeforeUnmount(() => {
   font-family: inherit;
   cursor: pointer;
 }
+
 .ai-model-item:hover {
   background: var(--active-bg);
 }
+
 .ai-model-item .mi-check {
   flex: 0 0 14px;
   font-size: 13px;
   color: var(--accent);
   font-weight: 900;
 }
+
 .ai-model-item .mi-body {
   min-width: 0;
   flex: 1;
 }
+
 .ai-model-item .mi-name {
   font-size: 13.5px;
   font-weight: 700;
@@ -719,6 +761,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
 }
+
 .ai-model-item .mi-name .mi-def {
   font-size: 10.5px;
   font-weight: 700;
@@ -728,6 +771,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   padding: 0 6px;
 }
+
 .ai-model-item .mi-sub {
   display: block;
   font-size: 11.5px;
@@ -737,6 +781,7 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .ai-model-foot {
   font-size: 11.5px;
   color: var(--text-dim);
@@ -745,11 +790,13 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--line);
   line-height: 1.5;
 }
-@keyframes fadeUp {
+
+@keyframes fade-up {
   from {
     opacity: 0;
     transform: translateY(8px);
   }
+
   to {
     opacity: 1;
     transform: none;
@@ -757,32 +804,40 @@ onBeforeUnmount(() => {
 }
 
 /* ===== AI 回复的 Markdown 渲染结果 ===== */
+
 /* 渲染成 HTML 后不能再吃外面的 pre-wrap，否则块级标签之间会多出空行 */
 .ai-bubble.md {
   white-space: normal;
 }
+
 .ai-bubble.md > :first-child {
   margin-top: 0;
 }
+
 .ai-bubble.md > :last-child {
   margin-bottom: 0;
 }
+
 .ai-bubble.md p {
   margin: 7px 0;
 }
+
 .ai-bubble.md .md-h {
   margin: 12px 0 6px;
   font-size: 15.5px;
   line-height: 1.5;
 }
+
 .ai-bubble.md ul,
 .ai-bubble.md ol {
   margin: 6px 0;
   padding-left: 22px;
 }
+
 .ai-bubble.md li {
   margin: 3px 0;
 }
+
 .ai-bubble.md code {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   padding: 1px 5px;
@@ -790,6 +845,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-family: ui-monospace, Consolas, 'Courier New', monospace;
 }
+
 .ai-bubble.md .md-pre {
   position: relative;
   margin: 8px 0;
@@ -802,12 +858,14 @@ onBeforeUnmount(() => {
   font-size: 13px;
   line-height: 1.6;
 }
+
 .ai-bubble.md .md-pre code {
   background: none;
   padding: 0;
   color: inherit;
   font-size: 13px;
 }
+
 .ai-bubble.md .md-lang {
   position: absolute;
   top: 0;
@@ -819,16 +877,19 @@ onBeforeUnmount(() => {
   background: var(--hover);
   text-transform: lowercase;
 }
+
 /* 表格：窄屏可横向滚动，别把气泡撑破 */
 .ai-bubble.md .md-tablewrap {
   overflow-x: auto;
   margin: 8px 0;
 }
+
 .ai-bubble.md .md-table {
   border-collapse: collapse;
   font-size: 13.5px;
   width: 100%;
 }
+
 .ai-bubble.md .md-table th,
 .ai-bubble.md .md-table td {
   border: 1px solid var(--line);
@@ -837,13 +898,16 @@ onBeforeUnmount(() => {
   vertical-align: top;
   white-space: nowrap; /* 单元格不折行，宽度不够就横向滚动 */
 }
+
 .ai-bubble.md .md-table th {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   font-weight: 700;
 }
+
 .ai-bubble.md .md-table tbody tr:nth-child(even) {
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
+
 .ai-bubble.md .md-quote {
   margin: 8px 0;
   padding: 6px 12px;
@@ -852,19 +916,23 @@ onBeforeUnmount(() => {
   color: var(--text-dim);
   border-radius: 0 8px 8px 0;
 }
+
 .ai-bubble.md .md-hr {
   border: none;
   border-top: 1px solid var(--line);
   margin: 12px 0;
 }
+
 .ai-bubble.md a {
   color: var(--accent);
 }
+
 /* 用户自己的气泡是深色渐变底，链接/代码得用浅色 */
 .ai-row.me .ai-bubble.md code {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgb(255 255 255 / 22%);
   color: #fff;
 }
+
 .ai-row.me .ai-bubble.md a {
   color: #fff;
   text-decoration: underline;
@@ -877,6 +945,7 @@ onBeforeUnmount(() => {
   margin-top: 12px;
   align-items: flex-end;
 }
+
 .ai-input-row textarea {
   flex: 1;
   resize: none;
@@ -895,10 +964,12 @@ onBeforeUnmount(() => {
     border-color 0.15s,
     box-shadow 0.15s;
 }
+
 .ai-input-row textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
+
 .ai-send {
   flex: 0 0 auto;
   height: 52px;
@@ -913,6 +984,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   margin-top: 10px;
 }
+
 .ai-chip {
   border: 1px solid var(--line);
   background: var(--panel-solid);
@@ -924,32 +996,39 @@ onBeforeUnmount(() => {
   font-family: inherit;
   transition: all 0.15s ease;
 }
+
 .ai-chip:hover {
   border-color: var(--accent);
   color: var(--accent-strong);
   background: var(--active-bg);
   transform: translateY(-1px);
 }
-@media (max-width: 640px) {
+
+@media (width <= 640px) {
   .ai-chips {
     display: none;
   }
+
   .ai-wrap {
     height: calc(100vh - 190px);
   }
+
   .ai-bubble {
     max-width: 86%;
   }
+
   .ai-send {
     padding: 0 18px;
   }
 }
+
 .ai-foot {
   text-align: center;
   font-size: 12px;
   color: var(--text-dim);
   margin-top: 10px;
 }
+
 .ai-entertainment {
   display: inline-block;
   margin-top: 4px;
@@ -957,6 +1036,7 @@ onBeforeUnmount(() => {
   color: var(--text-dim);
   text-decoration: none;
 }
+
 .ai-entertainment:hover {
   color: var(--accent-strong);
   text-decoration: underline;

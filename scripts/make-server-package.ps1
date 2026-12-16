@@ -7,6 +7,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/make-server-package.ps1
 
 $ErrorActionPreference = 'Stop'
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $version = (Get-Content (Join-Path $repo 'version.json') -Raw | ConvertFrom-Json).version
@@ -48,22 +49,30 @@ $androidManifest = [ordered]@{
     size = Get-SizeText (Join-Path $webDownloads $apkName)
     sha256 = Get-Sha256 (Join-Path $webDownloads $apkName)
 }
-$androidManifest | ConvertTo-Json | Set-Content -Path (Join-Path $webDownloads 'android.json') -Encoding UTF8
+# 归一到 prettier 口径（2 空格 / LF / 无 BOM）：Set-Content -Encoding UTF8 在 PS 5.1 会写 BOM，
+# 且 ConvertTo-Json 的缩进与 prettier 不一致，两者都会让 pre-commit 钩子失败。
+$androidManifest | ConvertTo-Json -Compress | node (Join-Path $repo 'scripts\normalize-json.mjs') (Join-Path $webDownloads 'android.json')
+if ($LASTEXITCODE -ne 0) { throw 'Android manifest failed' }
 
 $latestManifest = [ordered]@{
     version = $version
     date = (Get-Date -Format 'yyyy-MM-dd')
     installerUrl = "/downloads/$setupName"
     portableUrl = "/downloads/$portableName"
-    notes = "v$version：站内分发版（已预置服务器地址）。"
+    notes = (Get-Content (Join-Path $repo 'apps\web\public\downloads\latest.json') -Raw -Encoding UTF8 | ConvertFrom-Json).notes
 }
-$latestManifest | ConvertTo-Json | Set-Content -Path (Join-Path $webDownloads 'latest.json') -Encoding UTF8
+$latestManifest | ConvertTo-Json -Compress | node (Join-Path $repo 'scripts\normalize-json.mjs') (Join-Path $webDownloads 'latest.json')
+if ($LASTEXITCODE -ne 0) { throw 'Desktop manifest failed' }
 
 $outDir = Join-Path $repo 'target'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $out = Join-Path $outDir "src-$version.tar.gz"
 if (Test-Path $out) { Remove-Item $out -Force }
-& tar.exe -czf $out -C $repo Cargo.toml Cargo.lock version.json crates/memo-core crates/memo-server crates/memo-cli apps/web/dist
+# 仅把当版客户端放进部署包，保留工作区内历史产物。
+$exclude = @(Get-ChildItem $webDownloads -File | Where-Object {
+    $_.Extension -in @('.apk', '.zip', '.exe') -and $_.Name -notin @($setupName, $portableName, $apkName)
+} | ForEach-Object { "--exclude=apps/web/dist/downloads/$($_.Name)" })
+& tar.exe -czf $out @exclude -C $repo Cargo.toml Cargo.lock version.json crates/memo-core crates/memo-server crates/memo-cli apps/web/dist
 if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
 
 Write-Host "server package: $out ($([math]::Round((Get-Item $out).Length/1MB,2)) MB)"

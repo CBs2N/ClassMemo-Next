@@ -218,6 +218,26 @@ fn rename_download(tmp: &Path, path: &Path) -> Result<(), String> {
 
 /// 检查并自动下载；force=true 时即使本地已有同版安装包也重新下载。
 pub fn check_and_download(app: &AppHandle, force: bool) -> Result<UpdateStatus, String> {
+    let state = app.state::<AppState>();
+    let base = state.config_snapshot()?.base();
+    let status = check_installer(app, force)?;
+    {
+        let cfg = state.lock_config()?;
+        if cfg.base() != base {
+            return Err("服务器地址已更改，请重新检查客户端更新".into());
+        }
+        // 设置页可能尚未打开；重新进入时由 get_state 补回最近一次检查结果。
+        state.lock_runtime()?.client_update = Some(status.clone());
+    }
+    if status.downloaded {
+        if let Err(e) = app.emit("client-update-ready", &status) {
+            logging::debug_log(app, &format!("通知设置页客户端更新失败：{e}"));
+        }
+    }
+    Ok(status)
+}
+
+fn check_installer(app: &AppHandle, force: bool) -> Result<UpdateStatus, String> {
     let info = fetch_installer(app)?;
     let latest = info.version.clone();
     let has_update = !latest.is_empty() && newer(&latest, CLIENT_VERSION);
@@ -252,7 +272,6 @@ pub fn check_and_download(app: &AppHandle, force: bool) -> Result<UpdateStatus, 
             if got == info.sha256 {
                 status.downloaded = true;
                 status.path = path.to_string_lossy().into_owned();
-                let _ = app.emit("client-update-ready", &status);
                 return Ok(status);
             }
         }
@@ -264,7 +283,6 @@ pub fn check_and_download(app: &AppHandle, force: bool) -> Result<UpdateStatus, 
 
     status.downloaded = true;
     status.path = path.to_string_lossy().into_owned();
-    let _ = app.emit("client-update-ready", &status);
     logging::debug_log(app, &format!("客户端更新已下载：{}", status.path));
     Ok(status)
 }

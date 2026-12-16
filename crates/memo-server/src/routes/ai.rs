@@ -4,7 +4,7 @@
 //! 并把上游的 SSE 流原样转给浏览器（只做必要的格式归一）。
 //!
 //! 关键安全约束：
-//! * **只认后台配置的模型卡片** —— 前端传模型名会被忽略（否则能用班级 Key 跑任意模型）；
+//! * 普通聊天只认后台配置的模型卡片；仅电教管理员的连通性测试可提交未保存卡片；
 //! * 上游错误信息里可能带 Key，**只有电教委员**的响应才附上游原文；
 //! * 每日次数上限存在 `settings.aiUsage`（跨天惰性重置）。
 
@@ -264,6 +264,29 @@ fn pick_model(cfg: &Value, want_id: &str) -> Option<Value> {
         .cloned()
 }
 
+/// 后台连通性测试优先测试当前表单卡片；已保存卡片的空 Key 沿用服务端保存值。
+fn pick_test_model(cfg: &Value, body: &Value) -> Option<Value> {
+    let Some(raw) = body.get("card").and_then(Value::as_object) else {
+        let want = str_field(body, "modelId");
+        return Some(pick_model(cfg, &want).unwrap_or(Value::Null));
+    };
+    let saved_id = raw.get("id").and_then(Value::as_str).unwrap_or("").trim();
+    let mut card = sanitize_models(&json!([Value::Object(raw.clone())]))
+        .into_iter()
+        .next()?;
+    if !saved_id.is_empty() {
+        let saved = sanitize_models(cfg.get("models").unwrap_or(&Value::Null))
+            .into_iter()
+            .find(|item| item["id"] == saved_id && item["baseUrl"] == card["baseUrl"]);
+        if card["apiKey"].as_str().unwrap_or("").is_empty() {
+            if let Some(saved) = saved {
+                card["apiKey"] = saved["apiKey"].clone();
+            }
+        }
+    }
+    Some(card)
+}
+
 /// 解析上游：返回 (base_url, model, provider) 或错误文案
 fn resolve_provider(cfg: &Value, card: &Value) -> Result<(String, String, String), String> {
     let mode = cfg["mode"].as_str().unwrap_or("astrbot");
@@ -297,6 +320,36 @@ fn resolve_provider(cfg: &Value, card: &Value) -> Result<(String, String, String
     ))
 }
 
+/// 组装连通性测试的上游请求，不在此处发起网络请求，便于本地验证协议形状。
+fn build_test_request(
+    cfg: &Value,
+    card: &Value,
+    username: &str,
+    user_id: i64,
+) -> Result<(String, String, Value), String> {
+    let (base, model, provider) = resolve_provider(cfg, card)?;
+    if cfg["mode"].as_str().unwrap_or("astrbot") == "astrbot" {
+        let key = cfg["astrbotKey"].as_str().unwrap_or("").to_string();
+        let payload = json!({
+            "message": "你好",
+            "username": format!("memo_{username}"),
+            "session_id": format!("memoapp-u{user_id}"),
+            "enable_streaming": false,
+            "selected_model": model,
+            "selected_provider": provider,
+        });
+        Ok((format!("{base}/api/v1/chat"), key, payload))
+    } else {
+        let key = card["apiKey"].as_str().unwrap_or("").to_string();
+        let payload = json!({
+            "model": model,
+            "stream": false,
+            "messages": [{ "role": "user", "content": "你好" }],
+        });
+        Ok((format!("{base}/chat/completions"), key, payload))
+    }
+}
+
 /// `POST /api/ai/test` —— 测试某个模型能不能通
 pub async fn test(
     State(state): State<SharedState>,
@@ -304,31 +357,9 @@ pub async fn test(
     JsonBody(body): JsonBody<Value>,
 ) -> ApiResult<Response> {
     let cfg = ai_config(&state);
-    let want = str_field(&body, "modelId");
-    let card = pick_model(&cfg, &want).unwrap_or(Value::Null);
-    let (base, model, provider) = match resolve_provider(&cfg, &card) {
-        Ok(v) => v,
-        Err(e) => return Err(ApiError::bad_request(e)),
-    };
-    let (url, key) = if cfg["mode"].as_str().unwrap_or("astrbot") == "astrbot" {
-        (
-            format!("{base}/api/v1/chat"),
-            cfg["astrbotKey"].as_str().unwrap_or("").to_string(),
-        )
-    } else {
-        (
-            format!("{base}/chat/completions"),
-            card["apiKey"].as_str().unwrap_or("").to_string(),
-        )
-    };
-    let payload = json!({
-        "message": "你好",
-        "username": format!("memo_{}", user.username),
-        "session_id": format!("memoapp-u{}", user.id),
-        "enable_streaming": false,
-        "model": model,
-        "provider": provider,
-    });
+    let card = pick_test_model(&cfg, &body).unwrap_or(Value::Null);
+    let (url, key, payload) = build_test_request(&cfg, &card, &user.username, user.id)
+        .map_err(ApiError::bad_request)?;
     let resp = state
         .http
         .post(&url)
@@ -345,7 +376,14 @@ pub async fn test(
             format!("上游返回 {status}：{}", text.chars().take(200).collect::<String>()),
         ));
     }
-    Ok(Json(json!({ "ok": true, "reply": text.chars().take(500).collect::<String>() })).into_response())
+    let reply = if cfg["mode"].as_str().unwrap_or("astrbot") == "astrbot" {
+        text
+    } else {
+        decode_complete_json(text.as_bytes())
+            .map(|(reply, _)| reply)
+            .map_err(|message| ApiError::new(StatusCode::BAD_GATEWAY, message))?
+    };
+    Ok(Json(json!({ "ok": true, "reply": reply.chars().take(500).collect::<String>() })).into_response())
 }
 
 /// `GET /api/ai/context-preview` —— 预览注入给 AI 的班级上下文
@@ -1331,6 +1369,53 @@ mod tests {
         let out = sanitize_models(&raw);
         assert_eq!(out[0]["isDefault"], json!(true));
         assert_eq!(out[1]["isDefault"], json!(false));
+    }
+
+    #[test]
+    fn test_model_uses_submitted_card_and_preserves_saved_key() {
+        let cfg = json!({
+            "mode": "openai",
+            "models": [
+                { "id": "default", "label": "默认", "model": "model-a", "baseUrl": "https://a.test/v1", "apiKey": "key-a", "isDefault": true },
+                { "id": "target", "label": "目标", "model": "model-b", "baseUrl": "https://b.test/v1", "apiKey": "saved-key-b" }
+            ]
+        });
+        let body = json!({
+            "card": {
+                "id": "target",
+                "label": "目标",
+                "model": "edited-model-b",
+                "baseUrl": "https://b.test/v1",
+                "apiKey": ""
+            }
+        });
+        let card = pick_test_model(&cfg, &body).unwrap();
+        assert_eq!(card["id"], "target");
+        assert_eq!(card["model"], "edited-model-b");
+        assert_eq!(card["apiKey"], "saved-key-b");
+        let mut changed = body;
+        changed["card"]["baseUrl"] = json!("https://other.test/v1");
+        assert_eq!(pick_test_model(&cfg, &changed).unwrap()["apiKey"], "");
+    }
+
+    #[test]
+    fn test_request_uses_openai_chat_completions_shape() {
+        let cfg = json!({ "mode": "openai" });
+        let card = json!({
+            "id": "target",
+            "label": "目标",
+            "model": "model-b",
+            "baseUrl": "https://b.test/v1/",
+            "apiKey": "local-test-key"
+        });
+        let (url, key, payload) = build_test_request(&cfg, &card, "teacher", 12).unwrap();
+        assert_eq!(url, "https://b.test/v1/chat/completions");
+        assert_eq!(key, "local-test-key");
+        assert_eq!(payload["model"], "model-b");
+        assert_eq!(payload["messages"][0]["role"], "user");
+        assert_eq!(payload["messages"][0]["content"], "你好");
+        assert_eq!(payload["stream"], false);
+        assert!(payload.get("message").is_none());
     }
 
     #[test]

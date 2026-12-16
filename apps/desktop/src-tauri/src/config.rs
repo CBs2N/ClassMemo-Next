@@ -1,4 +1,4 @@
-﻿//! 配置文件：结构定义、schema 迁移、原子读写。
+//! 配置文件：结构定义、schema 迁移、原子读写。
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -124,35 +124,35 @@ pub fn path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("config.json"))
 }
 
-pub fn load(app: &AppHandle) -> Config {
-    let mut cfg = match path(app) {
-        Ok(p) => read_or_default(app, &p),
-        Err(_) => Config::default(),
-    };
-    migrate(app, &mut cfg);
-    cfg
+pub fn load(app: &AppHandle) -> Result<Config, String> {
+    let p = path(app)?;
+    let mut cfg = read_or_default(app, &p)?;
+    migrate(app, &mut cfg)?;
+    Ok(cfg)
 }
 
-fn read_or_default(app: &AppHandle, p: &Path) -> Config {
-    let Ok(text) = fs::read_to_string(p) else {
-        return Config::default();
+fn read_or_default(app: &AppHandle, p: &Path) -> Result<Config, String> {
+    let text = match fs::read(p) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) => return Err(format!("读取配置 {} 失败：{e}", p.display())),
     };
-    match serde_json::from_str::<Config>(&text) {
-        Ok(c) => c,
+    match serde_json::from_slice::<Config>(&text) {
+        Ok(c) => Ok(c),
         Err(e) => {
-            backup_corrupt(app, p, &e.to_string());
-            Config::default()
+            backup_corrupt(app, p, &e.to_string())?;
+            Ok(Config::default())
         }
     }
 }
 
 /// 解析失败不能直接覆盖：用户手改过 config.json、或上次写盘被中断，
 /// 先把现场复制一份出来，事后还能人工找回设置。
-fn backup_corrupt(app: &AppHandle, p: &Path, reason: &str) {
-    let ts = Utc::now().format("%Y%m%d%H%M%S");
+fn backup_corrupt(app: &AppHandle, p: &Path, reason: &str) -> Result<(), String> {
+    let ts = Utc::now().format("%Y%m%d%H%M%S%f");
     let mut bak = p.to_path_buf();
     bak.set_file_name(format!("config.json.corrupt-{ts}"));
-    let _ = fs::copy(p, &bak);
+    fs::copy(p, &bak).map_err(|e| format!("配置损坏且无法备份，已保留原文件：{e}"))?;
     logging::debug_log(
         app,
         &format!(
@@ -160,22 +160,24 @@ fn backup_corrupt(app: &AppHandle, p: &Path, reason: &str) {
             bak.display()
         ),
     );
+    Ok(())
 }
 
 /// 从旧版升级：只补缺失字段，不重置用户已选的值。
-fn migrate(app: &AppHandle, cfg: &mut Config) {
+fn migrate(app: &AppHandle, cfg: &mut Config) -> Result<(), String> {
     if cfg.schema >= CONFIG_SCHEMA {
-        return;
+        return Ok(());
     }
     cfg.schema = CONFIG_SCHEMA;
     if cfg.float_mode.trim().is_empty() {
         cfg.float_mode = default_mode();
     }
-    let _ = save(app, cfg);
+    save(app, cfg).map_err(|e| format!("保存迁移后的配置失败：{e}"))?;
     logging::debug_log(
         app,
         "config migrated to schema 3 (fill missing fields only)",
     );
+    Ok(())
 }
 
 /// 原子写：先落 config.json.tmp 再 rename 覆盖，避免写一半断电/崩溃留下半个 JSON。

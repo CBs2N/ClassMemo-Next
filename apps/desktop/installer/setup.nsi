@@ -4,7 +4,7 @@
 !include "MUI2.nsh"
 
 !define APPNAME "班级平台"
-!define APPVERSION "3.6.30"
+!define APPVERSION "3.6.32"
 !define APPEXE "ClassMemo.exe"
 !define REGAPP "Software\ClassMemo"
 !define REGUNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassMemo"
@@ -96,7 +96,7 @@ Section "班级平台主程序（必需）" SEC_APP
   WriteRegStr HKCU "${REGAPP}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${REGUNINST}" "DisplayName" "${APPNAME} ${APPVERSION}"
   WriteRegStr HKCU "${REGUNINST}" "DisplayVersion" "${APPVERSION}"
-  WriteRegStr HKCU "${REGUNINST}" "Publisher" "ClassMemo"
+  WriteRegStr HKCU "${REGUNINST}" "Publisher" "CBs2N"
   WriteRegStr HKCU "${REGUNINST}" "DisplayIcon" "$INSTDIR\${APPEXE}"
   WriteRegStr HKCU "${REGUNINST}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${REGUNINST}" "InstallLocation" "$INSTDIR"

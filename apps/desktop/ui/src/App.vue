@@ -21,11 +21,10 @@ const serverConfigured = computed(() => !!state.value?.serverBase)
 async function refresh() {
   if (document.visibilityState === 'hidden') return
   try {
-    state.value = await invoke('get_state')
-    if (!serverInput.value) serverInput.value = state.value.serverBase || ''
-    if (!state.value.serverBase && !message.value) {
-      message.value = '首次使用请先填写并保存服务器地址；保存前不会连接平台或检查更新。'
-    }
+    const next = await invoke('get_state')
+    if (!state.value && !serverInput.value) serverInput.value = next.serverBase || ''
+    state.value = next
+    if ('clientUpdate' in next) clientUpdate.value = next.clientUpdate
   } catch (e) {
     message.value = '读取状态失败：' + String(e)
   }
@@ -35,9 +34,10 @@ async function checkUpdate() {
   busy.value = true
   try {
     const r = await invoke('check_web_update')
+    const version = r.version ? ` ${r.version}` : ''
     message.value = r.hasUpdate
-      ? `发现新版本 ${r.version}，已让界面刷新到最新文件`
-      : `已是最新版本 ${r.version}`
+      ? `检测到网页端更新${version}`
+      : `未发现网页端更新${version}`
     await refresh()
   } catch (e) {
     message.value = '检查失败：' + String(e)
@@ -55,7 +55,7 @@ async function checkClientUpdate(force = false) {
       ? `客户端已是最新版 ${r.latest}`
       : r.downloaded
         ? `客户端 ${r.latest} 已下载，点「立即安装」完成更新`
-        : `发现客户端新版 ${r.latest}，正在准备安装包`
+          : `发现客户端新版 ${r.latest}，安装包暂未就绪，请稍后再检查`
   } catch (e) {
     message.value = '检查客户端更新失败：' + String(e)
   } finally {
@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
         <p class="sub">Tauri 2 + Vue + Rust · 客户端 v{{ state?.clientVersion || '…' }}</p>
       </div>
       <span class="badge" :class="{ warn: hasUpdate }">
-        {{ !serverConfigured ? '待配置服务器' : hasUpdate ? '网页端有更新' : '网页端已是最新' }}
+        {{ !serverConfigured ? '待配置服务器' : !state?.lastCheck ? '网页端尚未检查' : hasUpdate ? '网页端有更新' : '网页端已是最新' }}
       </span>
     </header>
 

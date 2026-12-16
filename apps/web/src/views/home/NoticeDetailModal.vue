@@ -8,7 +8,7 @@ import { rtLines } from '../../utils/richtext'
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   announcement: { type: Object, default: null },
-  admin: { type: Boolean, default: false }, // roleLevel≥1 才能删附件
+  admin: { type: Boolean, default: false }, // 仅超管可删附件
 })
 const emit = defineEmits(['update:modelValue', 'delete-att', 'show-image'])
 

@@ -219,13 +219,11 @@ fn seed_home_layout(db: &mut Db) -> usize {
         n += 1;
     } else if let Some(layout) = db.settings.home_layout.as_mut() {
         // 空数组也算"配过"，不动
-        if !layout.blocks.is_empty() {
+        if version < HOME_LAYOUT_VERSION && !layout.blocks.is_empty() {
             if migrate_home_layout_order(layout) {
                 n += 1;
             }
-            if version < HOME_LAYOUT_VERSION {
-                n += backfill_home_new_keys(layout);
-            }
+            n += backfill_home_new_keys(layout);
         }
     }
     // 迁移标记：无论这次有没有真的加块，都记下"已经做过"，
@@ -523,6 +521,13 @@ mod tests {
             updated_by: String::new(),
             extra: Default::default(),
         };
+        // 已升级过的库，即使用户把布局调回旧顺序，也不能在重启时恢复默认块。
+        let mut db = Db::default();
+        seed_home_layout(&mut db);
+        db.settings.home_layout = Some(layout.clone());
+        assert_eq!(seed_home_layout(&mut db), 0);
+        assert_eq!(db.settings.home_layout.unwrap().blocks.len(), HOME_KEYS_LEGACY.len());
+
         assert!(migrate_home_layout_order(&mut layout));
         assert_eq!(layout.blocks.len(), HOME_BUILTIN_KEYS.len());
         assert_eq!(layout.blocks[0].key.as_deref(), Some("greeting"));

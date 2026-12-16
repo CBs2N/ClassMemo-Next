@@ -67,7 +67,7 @@ activities.html、admin.html、ai.html、calendar.html、changelog.html、downlo
 
 ### 1.4 页脚
 
-- index.html：`.portal-footer`：左「Powered By ClassMemo · <版本号>」，右「💰 收支 · 赞助」链接 → /finance.html
+- index.html：`.portal-footer`：左「Powered By CBs2N · <版本号>」，右「💰 收支 · 赞助」链接 → /finance.html
 - 其它页：`.footer` 三段式（memo.html 左段有「使用说明 /guide.html」「更新日志 /changelog.html」按钮；support.html/download.html 左段同样有这两个链接），中段版本号
 
 ### 1.5 主题切换

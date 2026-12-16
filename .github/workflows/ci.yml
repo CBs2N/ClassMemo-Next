@@ -21,6 +21,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Check frontend imports
+        run: node scripts/check-web-imports.mjs
       - name: Lint
         run: pnpm lint
       - name: Typecheck
@@ -35,6 +37,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test workspace
         run: cargo test --workspace
+
+  # 桌面端（Tauri 2 + Rust）是**独立 workspace**，不在根 Cargo.toml 的 members 里，
+  # 所以 `cargo test --workspace` 不会覆盖它 —— 单独开一个 job，
+  # 否则 src-tauri 里的 31 个测试永远不会被 CI 跑到。
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      # tauri_build::build() 需要 frontendDist（apps/desktop/ui/dist）真实存在，
+      # 所以必须先把设置页构建出来，否则 src-tauri 连编译都过不去。
+      - name: Build desktop UI
+        run: pnpm --dir apps/desktop/ui build
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test desktop crate
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
 
   android:
     runs-on: ubuntu-latest

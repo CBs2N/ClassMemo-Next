@@ -27,14 +27,20 @@ class FileChooserHandler(activity: ComponentActivity) {
             pending.onReceiveValue(null)
             return@registerForActivityResult
         }
-        pending.onReceiveValue(extractUris(result.resultCode, result.data))
+        val data = result.data
+        val clip = data?.clipData
+        val items = clip?.let { List(it.itemCount) { index -> it.getItemAt(index).uri } }.orEmpty()
+        pending.onReceiveValue(selectedFiles(items, data?.data)?.toTypedArray())
     }
 
     fun show(
         params: WebChromeClient.FileChooserParams,
         onResult: ValueCallback<Array<Uri>>,
     ): Boolean {
-        callback?.onReceiveValue(null)
+        if (callback != null) {
+            onResult.onReceiveValue(null)
+            return true
+        }
         callback = onResult
 
         val intent = runCatching { params.createIntent() }
@@ -42,6 +48,7 @@ class FileChooserHandler(activity: ComponentActivity) {
                 Intent(Intent.ACTION_GET_CONTENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
             }
         return try {
             launcher.launch(intent)
@@ -49,21 +56,18 @@ class FileChooserHandler(activity: ComponentActivity) {
         } catch (_: Exception) {
             callback = null
             onResult.onReceiveValue(null)
-            false
+            // 已经交付取消结果，返回 false 会让 WebView 再次取消同一回调。
+            true
         }
     }
 
     fun cancelPending() {
-        callback?.onReceiveValue(null)
+        val pending = callback
         callback = null
-    }
-
-    private fun extractUris(resultCode: Int, data: Intent?): Array<Uri>? {
-        if (resultCode != Activity.RESULT_OK || data == null) return null
-        data.clipData?.let { clip ->
-            if (clip.itemCount == 0) return null
-            return Array(clip.itemCount) { index -> clip.getItemAt(index).uri }
-        }
-        return data.data?.let { arrayOf(it) }
+        pending?.onReceiveValue(null)
     }
 }
+
+/** 部分选择器会同时返回单项和多项，文本项没有 URI。 */
+internal fun <T : Any> selectedFiles(items: List<T?>, single: T?): List<T>? =
+    items.filterNotNull().takeIf { it.isNotEmpty() } ?: single?.let { listOf(it) }

@@ -158,8 +158,8 @@ export function uploadWithProgress(url, fd, onProgress, options = {}) {
       } catch {
         /* 非 JSON 响应按空处理 */
       }
-      if (xhr.status < 200 || xhr.status >= 300) {
-        fail(new Error((data && data.error) || `请求失败（${xhr.status}）`), false)
+      if (xhr.status < 200 || xhr.status >= 300 || data?.ok !== true || !data.attachment?.id) {
+        fail(new Error(data?.error || `未收到附件保存确认（${xhr.status}），请刷新后检查`), false)
         return
       }
       // upload 事件可能停在 99%，成功响应前必须补齐 100%。

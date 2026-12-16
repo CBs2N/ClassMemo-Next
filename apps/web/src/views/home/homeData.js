@@ -9,7 +9,7 @@ let todayPromise = null
 let memoPromise = null
 let donePromise = null
 let dutyPromise = null
-let cachedDay = '' // 发起 todayPromise 时的本地日期，用于跨天失效
+let cachedDay = '' // 主页缓存所属的本地日期，用于跨天失效
 let cachedAt = 0 // 最近一次写入缓存的时间戳（排查/调试用）
 
 /** 本地时区的 YYYY-MM-DD（不能用 toISOString：那是 UTC，早上 8 点前会差一天） */
@@ -19,11 +19,19 @@ export function todayLocal() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-export function getToday() {
+/** 任一主页缓存跨过本地零点后都必须失效，不只 todayPromise。 */
+function ensureCurrentDay() {
   const day = todayLocal()
-  // 没缓存，或缓存是昨天（甚至更早）的：重新请求
-  if (!todayPromise || cachedDay !== day) {
+  if (cachedDay !== day) {
+    invalidateHomeCache()
     cachedDay = day
+  }
+  return day
+}
+
+export function getToday() {
+  ensureCurrentDay()
+  if (!todayPromise) {
     cachedAt = Date.now()
     const p = api
       .get('/api/today')
@@ -49,9 +57,10 @@ export function getTodayDate() {
 }
 
 export function getMemo() {
+  ensureCurrentDay()
   if (!memoPromise) {
     const p = getToday()
-      .then(() => api.get('/api/memo' + (todayDate ? '?date=' + encodeURIComponent(todayDate) : '')))
+      .then((date) => api.get('/api/memo' + (date ? '?date=' + encodeURIComponent(date) : '')))
       .catch((e) => {
         if (memoPromise === p) memoPromise = null
         throw e
@@ -62,9 +71,13 @@ export function getMemo() {
 }
 
 export function getDone() {
+  ensureCurrentDay()
   if (!donePromise) {
     const p = getToday()
-      .then(() => api.get('/api/homework-done?date=' + encodeURIComponent(todayDate)))
+      .then((date) => {
+        if (!date) throw new Error('无法获取今日日期，请刷新重试')
+        return api.get('/api/homework-done?date=' + encodeURIComponent(date))
+      })
       .catch((e) => {
         if (donePromise === p) donePromise = null
         throw e
@@ -109,6 +122,7 @@ export function invalidateHomeCache() {
 }
 
 export function getDuty() {
+  ensureCurrentDay()
   if (!dutyPromise) {
     const p = api.get('/api/duty').catch((e) => {
       if (dutyPromise === p) dutyPromise = null

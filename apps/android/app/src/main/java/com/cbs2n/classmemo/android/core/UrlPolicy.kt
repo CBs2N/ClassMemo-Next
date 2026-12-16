@@ -16,10 +16,13 @@ class UrlPolicy(baseUrl: String) {
 
     init {
         val base = URI(baseUrl)
-        require(base.scheme in SUPPORTED_SCHEMES && !base.host.isNullOrBlank()) {
+        // 【P3-9】URI.getScheme() 保留原样大小写，比较之前先转小写，
+        // 否则 "HTTPS://x.com" 会被判成非法基准地址。
+        val baseScheme = base.scheme?.lowercase(Locale.ROOT).orEmpty()
+        require(baseScheme in SUPPORTED_SCHEMES && !base.host.isNullOrBlank()) {
             "非法基准地址：$baseUrl"
         }
-        scheme = base.scheme.lowercase(Locale.ROOT)
+        scheme = baseScheme
         host = base.host.lowercase(Locale.ROOT).trimEnd('.')
         port = effectivePort(base)
     }

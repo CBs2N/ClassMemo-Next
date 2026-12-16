@@ -11,7 +11,9 @@ import './styles/perf.css'
 createApp(App).use(createPinia()).use(router).mount('#app')
 
 // 离线能力只在生产构建里注册（开发服务器带 HMR，缓存会碍事）。
-// 注册失败静默忽略：老 WebView / 非安全上下文都会直接拒绝。
+// 注册失败要留痕：老 WebView / 非安全上下文都会直接拒绝，静默吞掉会让人查不到原因。
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {})
+  navigator.serviceWorker
+    .register(`${import.meta.env.BASE_URL}sw.js`)
+    .catch((err) => console.warn('[sw] 注册失败', err))
 }

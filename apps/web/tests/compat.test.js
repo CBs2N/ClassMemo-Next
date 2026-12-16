@@ -2,51 +2,72 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fileToDataUrl, readLocalAvatar, writeLocalAvatar } from '../src/api/compat.js'
 import { api } from '../src/api/client.js'
 
+// 头像缓存现在存 IndexedDB（键名是散列过的用户名），jsdom 没有 IndexedDB，
+// 这里跑的是 localStorage 降级路径。
 describe('本地头像缓存', () => {
   beforeEach(() => {
     localStorage.clear()
+    vi.stubGlobal('indexedDB', undefined)
   })
 
-  it('没存过返回空串', () => {
-    expect(readLocalAvatar('stu01')).toBe('')
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
   })
 
-  it('写入后能读回，键名带用户名', () => {
-    writeLocalAvatar('stu01', 'data:image/png;base64,AAAA')
-    expect(readLocalAvatar('stu01')).toBe('data:image/png;base64,AAAA')
-    expect(localStorage.getItem('classmemo.avatar.stu01')).toBe('data:image/png;base64,AAAA')
+  it('没存过返回空串', async () => {
+    expect(await readLocalAvatar('stu01')).toBe('')
   })
 
-  it('不同用户互不影响', () => {
-    writeLocalAvatar('stu01', 'A')
-    writeLocalAvatar('stu02', 'B')
-    expect(readLocalAvatar('stu01')).toBe('A')
-    expect(readLocalAvatar('stu02')).toBe('B')
+  it('写入后能读回', async () => {
+    await writeLocalAvatar('stu01', 'data:image/png;base64,AAAA')
+    expect(await readLocalAvatar('stu01')).toBe('data:image/png;base64,AAAA')
   })
 
-  it('空用户名落到 guest', () => {
-    writeLocalAvatar('', 'G')
-    expect(localStorage.getItem('classmemo.avatar.guest')).toBe('G')
-    expect(readLocalAvatar(undefined)).toBe('G')
+  it('键名不含明文用户名', async () => {
+    await writeLocalAvatar('stu01', 'A')
+    expect(Object.keys(localStorage).some((k) => k.includes('stu01'))).toBe(false)
   })
 
-  it('传空值表示删除', () => {
-    writeLocalAvatar('stu01', 'A')
-    writeLocalAvatar('stu01', '')
-    expect(readLocalAvatar('stu01')).toBe('')
+  it('不同用户互不影响', async () => {
+    await writeLocalAvatar('stu01', 'A')
+    await writeLocalAvatar('stu02', 'B')
+    expect(await readLocalAvatar('stu01')).toBe('A')
+    expect(await readLocalAvatar('stu02')).toBe('B')
+  })
+
+  it('空用户名也能存取', async () => {
+    await writeLocalAvatar('', 'G')
+    expect(await readLocalAvatar(undefined)).toBe('G')
+  })
+
+  it('传空值表示删除', async () => {
+    await writeLocalAvatar('stu01', 'A')
+    await writeLocalAvatar('stu01', '')
+    expect(await readLocalAvatar('stu01')).toBe('')
+  })
+
+  it('老的 localStorage 键会被迁走并删掉', async () => {
+    localStorage.setItem('classmemo.avatar.stu01', 'data:image/png;base64,OLD')
+    expect(await readLocalAvatar('stu01')).toBe('data:image/png;base64,OLD')
     expect(localStorage.getItem('classmemo.avatar.stu01')).toBeNull()
   })
 
-  it('localStorage 抛异常时不往外抛', () => {
-    const original = localStorage.getItem
-    localStorage.getItem = () => {
-      throw new Error('denied')
-    }
-    try {
-      expect(readLocalAvatar('stu01')).toBe('')
-    } finally {
-      localStorage.getItem = original
-    }
+  it('localStorage 抛异常时不往外抛', async () => {
+    // jsdom 的 Storage 是 Proxy，给 localStorage.getItem 赋值不会生效，
+    // 直接把整个 localStorage 换成会抛异常的假货。
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new Error('denied')
+      },
+      setItem: () => {
+        throw new Error('denied')
+      },
+      removeItem: () => {
+        throw new Error('denied')
+      },
+    })
+    expect(await readLocalAvatar('stu01')).toBe('')
   })
 })
 
@@ -119,5 +140,26 @@ describe('API 请求重试', () => {
 
     await expect(api.get('/api/abort-test')).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('头像接口返回网页或空用户时不提示上传成功', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: true, status: 200, text: async () => '<html>' })
+      .mockResolvedValueOnce(response(200, { ok: true, user: null })))
+    for (let i = 0; i < 2; i++) {
+      await expect(api.upload('/api/me/avatar', new FormData())).rejects.toThrow('未收到头像保存确认')
+    }
+  })
+
+  it('老服务器首次登录后按实际账号降级，不能写成访客头像', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(404)))
+    const fd = new FormData()
+    fd.append('file', new File(['abc'], 'avatar.webp', { type: 'image/webp' }))
+    const avatarUser = { username: 'stu02', id: 2 }
+    const result = await api.upload('/api/me/avatar', fd, { avatarUser })
+    expect(result.localOnly).toBe(true)
+    expect(result.user.id).toBe(2)
+    expect(await readLocalAvatar('stu02')).toBe('data:image/webp;base64,YWJj')
+    await expect(api.upload('/api/me/avatar', fd)).rejects.toMatchObject({ status: 404 })
+    localStorage.clear()
   })
 })

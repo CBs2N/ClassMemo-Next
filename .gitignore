@@ -107,3 +107,8 @@ apps/desktop/dist-site/
 apps/android/dist-site/
 target/
 build/
+
+
+# 本地审阅记录：含线上真实班级名与服务器信息，不进版本库（导出脚本也会排除）
+复审报告_*.md
+修复记录_*.md

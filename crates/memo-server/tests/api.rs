@@ -15,8 +15,21 @@ async fn test_app() -> (Router, tempfile::TempDir) {
     test_app_with_dino_scores(Vec::new()).await
 }
 
+/// 起一个带测试数据的应用，并交出 `SharedState`（要查库里的内容时用）
+async fn test_app_with_state() -> (Router, tempfile::TempDir, memo_server::state::SharedState) {
+    test_app_with_dino_scores_and_state(Vec::new()).await
+}
+
 /// 可预置 Dino 成绩的应用；不传集合时同时覆盖旧库缺省兼容。
 async fn test_app_with_dino_scores(dino_scores: Vec<Value>) -> (Router, tempfile::TempDir) {
+    let (app, dir, _state) = test_app_with_dino_scores_and_state(dino_scores).await;
+    (app, dir)
+}
+
+/// 可预置 Dino 成绩的应用，并交出 `SharedState`。
+async fn test_app_with_dino_scores_and_state(
+    dino_scores: Vec<Value>,
+) -> (Router, tempfile::TempDir, memo_server::state::SharedState) {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("store.json");
 
@@ -69,7 +82,8 @@ async fn test_app_with_dino_scores(dino_scores: Vec<Value>) -> (Router, tempfile
     config.db_path = db_path;
     config.public_dir = dir.path().join("public");
     let state = std::sync::Arc::new(memo_server::state::AppState::new(store, config));
-    (memo_server::build_app(state), dir)
+    // state 克隆一份给 Router，原始的那份留给测试自己查库用
+    (memo_server::build_app(state.clone()), dir, state)
 }
 
 /// 发一个请求
@@ -1325,4 +1339,101 @@ async fn timetable_save_rejects_stale_rev() {
     assert_eq!(saved["rev"], json!(2));
 }
 
+/// 渐进重哈希：老散列（cost 10）登录成功后应被升级到目标 cost，且密码仍能验过
+#[tokio::test]
+async fn login_upgrades_legacy_bcrypt_hash() {
+    let (app, _dir, state) = test_app_with_state().await;
+
+    // 登录前：库里是 cost 10 的老散列
+    let before = {
+        let db = state.store.read();
+        db.users
+            .iter()
+            .find(|u| u.username == "elec01")
+            .expect("应有 elec01 这个账号")
+            .password_hash
+            .clone()
+    };
+    assert!(
+        before.starts_with("$2b$10$"),
+        "登录前应是 cost 10 的老散列：{before}"
+    );
+
+    // 登录成功
+    let (status, body, cookie) = call(
+        &app,
+        "POST",
+        "/api/login",
+        Some(json!({ "username": "elec01", "password": "test1234" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], json!(true));
+    assert!(cookie.unwrap().contains("HttpOnly"));
+
+    // 登录后：散列已被重算覆盖到目标 cost，且仍能验出原密码
+    let after = {
+        let db = state.store.read();
+        db.users
+            .iter()
+            .find(|u| u.username == "elec01")
+            .expect("应有 elec01 这个账号")
+            .password_hash
+            .clone()
+    };
+    assert_ne!(before, after, "散列应被重算覆盖");
+    assert!(
+        after.starts_with("$2b$12$"),
+        "登录后应升级到目标 cost 12：{after}"
+    );
+    assert!(
+        memo_core::auth::verify_pwd("test1234", &after),
+        "升级后的散列必须仍能验出原密码"
+    );
+    assert!(!memo_core::auth::verify_pwd("wrong", &after));
+
+    // 再登录一次：这次用的是升级后的散列，依然要能登录成功
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/login",
+        Some(json!({ "username": "elec01", "password": "test1234" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], json!(true));
+}
+
+/// JSON 请求体超过 12MB → 必须回 **413**，不能降级成 400
+///
+/// 与上传路由的 413 语义保持一致（上传路由见 `misc::multipart_error`）。
+#[tokio::test]
+async fn oversized_json_body_returns_413() {
+    let (app, _dir) = test_app().await;
+    // 12MB 上限 + 1 字节；body 是**合法 JSON**，确保走的是"超限"而不是"格式错误"
+    let payload = format!(
+        r#"{{"username":"elec01","password":"{}"}}"#,
+        "x".repeat(12 * 1024 * 1024)
+    );
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/login")
+        .header("content-type", "application/json")
+        .body(Body::from(payload))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "超限的 JSON body 应回 413"
+    );
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let msg = value["error"].as_str().unwrap_or_default();
+    assert!(msg.contains("过大"), "错误文案应说明是超限：{value}");
+}
 

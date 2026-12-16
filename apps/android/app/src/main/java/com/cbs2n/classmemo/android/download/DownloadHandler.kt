@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Environment
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
-import android.webkit.URLUtil
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,8 +24,10 @@ import com.cbs2n.classmemo.android.core.AppConfig
  */
 class DownloadHandler(
     private val activity: ComponentActivity,
-    private val config: AppConfig,
 ) {
+    /** 服务器地址可以在运行时变更（见 [updateConfig]），所以这里不是 val。 */
+    private lateinit var config: AppConfig
+
     private data class Pending(
         val url: String,
         val userAgent: String,
@@ -41,8 +42,16 @@ class DownloadHandler(
     ) { granted ->
         val request = pending
         pending = null
-        if (granted && request != null) enqueue(request)
+        if (granted && request != null) download(request.url, request.userAgent, request.contentDisposition, request.mimeType)
         else if (!granted) toast(R.string.download_need_storage)
+    }
+
+    /**
+     * 【P2-9】服务器地址变更后同步新的同源策略，
+     * 否则新站点上的附件会被当成站外链接直接拦掉。
+     */
+    fun updateConfig(config: AppConfig) {
+        this.config = config
     }
 
     fun download(url: String, userAgent: String, contentDisposition: String?, mimeType: String?) {
@@ -60,6 +69,16 @@ class DownloadHandler(
     }
 
     private fun enqueue(request: Pending) {
+        try {
+            enqueueRequest(request)
+            toast(R.string.download_started)
+        } catch (_: Exception) {
+            // 公共下载目录不可用时，构造请求就可能失败。
+            toast(R.string.download_failed)
+        }
+    }
+
+    private fun enqueueRequest(request: Pending) {
         val uri = Uri.parse(request.url)
         val mime = request.mimeType
             ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
@@ -82,13 +101,8 @@ class DownloadHandler(
         downloadRequest.addRequestHeader("User-Agent", request.userAgent)
         downloadRequest.addRequestHeader("Referer", config.homeUrl)
 
-        try {
-            val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            manager.enqueue(downloadRequest)
-            toast(R.string.download_started)
-        } catch (_: Exception) {
-            toast(R.string.download_failed)
-        }
+        val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        manager.enqueue(downloadRequest)
     }
 
     private fun needsLegacyPermission(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q

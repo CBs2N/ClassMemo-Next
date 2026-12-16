@@ -26,9 +26,6 @@ export class ApiError extends Error {
   }
 }
 
-// 最近一次 /api/me 拿到的用户（头像本地降级时复用，避免循环依赖 auth store）
-let lastMeUser = null
-
 // 只对 GET 重试：网络层异常（fetch 抛错）与 502/503/504，最多 2 次，延迟 250ms → 500ms。
 // 写操作（POST/PUT/PATCH/DELETE）永不重试，避免重复提交。
 const RETRY_STATUS = new Set([502, 503, 504])
@@ -81,7 +78,7 @@ async function fetchWithRetry(url, init) {
 async function request(method, path, body, opts = {}) {
   // noAuthRedirect：401 时不要跳登录页。桌面端悬浮窗这类「常驻小组件」
   // 必须留在原地显示"请先登录"，跳转过去会把整个浮窗变成登录页。
-  const { noAuthRedirect, ...fetchOpts } = opts
+  const { noAuthRedirect, avatarUser, ...fetchOpts } = opts
   // headers 用普通对象存：下面要按 'Content-Type' 逐项写入
   /** @type {RequestInit & { headers: Record<string, string> }} */
   const init = { method, credentials: 'same-origin', headers: {}, ...fetchOpts }
@@ -104,12 +101,12 @@ async function request(method, path, body, opts = {}) {
   }
 
   // 旧版服务端没有 /api/me/avatar：降级为本地存储，避免头像上传直接报 404。
-  if (path === '/api/me/avatar' && res.status === 404 && body instanceof FormData) {
+  if (path === '/api/me/avatar' && res.status === 404 && body instanceof FormData && avatarUser?.username) {
     const file = body.get('file')
-    const dataUrl = file ? await fileToDataUrl(file) : ''
-    writeLocalAvatar(lastMeUser?.username, dataUrl)
-    lastMeUser = { ...(lastMeUser || {}), avatar: dataUrl }
-    return { ok: true, user: lastMeUser }
+    if (!file) throw new ApiError(400, '没有收到图片')
+    const avatar = await fileToDataUrl(file)
+    await writeLocalAvatar(avatarUser.username, avatar)
+    return { ok: true, localOnly: true, user: { ...avatarUser, avatar } }
   }
 
   if (!res.ok) {
@@ -128,14 +125,11 @@ async function request(method, path, body, opts = {}) {
     throw err
   }
 
-  // /api/me 是登录态唯一来源；把本地头像合并进去，刷新后仍能显示。
-  if (path === '/api/me' && data && typeof data === 'object') {
-    if (data.user) {
-      lastMeUser = { ...data.user, avatar: data.user.avatar || readLocalAvatar(data.user.username) }
-      data.user = lastMeUser
-    } else {
-      lastMeUser = null
-    }
+  if (path === '/api/me/avatar' && (data?.ok !== true || !data.user?.avatar || data.user.username !== avatarUser?.username)) {
+    throw new ApiError(res.status, '未收到头像保存确认，请刷新后检查')
+  }
+  if ((path === '/api/me' || path === '/api/login') && data?.user?.username && !data.user.avatar) {
+    data.user.avatar = await readLocalAvatar(data.user.username)
   }
   return data
 }

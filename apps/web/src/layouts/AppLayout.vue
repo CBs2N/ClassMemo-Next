@@ -2,7 +2,7 @@
 // 全站唯一布局：左侧固定侧边栏 + 右侧（顶栏 + 页面内容）。
 import { onMounted, onBeforeUnmount } from 'vue'
 import SidebarNav from '../components/SidebarNav.vue'
-import { TopBar } from '../legacy/runtime.js'
+import TopBar from '../components/TopBar.vue'
 import ConfirmHost from '../components/ConfirmHost.vue'
 import { useUiStore } from '../stores/ui'
 import { useUnreadStore } from '../stores/unread'

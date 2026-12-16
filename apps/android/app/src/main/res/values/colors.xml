@@ -5,4 +5,7 @@
     <color name="muted">#5E6A85</color>
     <color name="brand">#4F5DFF</color>
     <color name="icon_background">#EAF0FF</color>
+    <!-- 【P2-9】悬浮「服务器」按钮的底色与描边 -->
+    <color name="settings_surface">#E6FFFFFF</color>
+    <color name="settings_outline">#3316203A</color>
 </resources>

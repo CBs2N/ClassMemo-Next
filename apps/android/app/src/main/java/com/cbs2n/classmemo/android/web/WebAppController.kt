@@ -26,6 +26,7 @@ import com.cbs2n.classmemo.android.R
 import com.cbs2n.classmemo.android.core.AppConfig
 import com.cbs2n.classmemo.android.core.ExternalLinkHandler
 import com.cbs2n.classmemo.android.core.FileChooserHandler
+import com.cbs2n.classmemo.android.core.UrlPolicy
 import com.cbs2n.classmemo.android.download.DownloadHandler
 
 /**
@@ -37,7 +38,7 @@ import com.cbs2n.classmemo.android.download.DownloadHandler
 class WebAppController(
     context: Context,
     private val webView: WebView,
-    private val config: AppConfig,
+    config: AppConfig,
     private val fileChooser: FileChooserHandler,
     private val downloads: DownloadHandler,
     private val externalLinks: ExternalLinkHandler,
@@ -52,7 +53,10 @@ class WebAppController(
     }
 
     private val appContext = context.applicationContext
-    private val policy = config.urlPolicy
+
+    /** 服务器地址可以在运行时变更（见 [updateServer]），所以这里不是 val。 */
+    private var config: AppConfig = config
+    private var policy: UrlPolicy = config.urlPolicy
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mainFrameFailed = false
     private var destroyed = false
@@ -78,6 +82,19 @@ class WebAppController(
 
     fun reload() {
         if (webView.url.isNullOrBlank()) loadHome() else webView.reload()
+    }
+
+    /**
+     * 【P2-9】服务器地址变更：切到新站点并重新加载首页。
+     *
+     * 只换配置与策略，不重建 WebView —— 重建会丢掉 Cookie 之外的页面状态，
+     * 而下载策略也必须一起换，否则新站点的附件会被当成站外链接拦掉。
+     */
+    fun updateServer(config: AppConfig) {
+        this.config = config
+        policy = config.urlPolicy
+        downloads.updateConfig(config)
+        loadHome()
     }
 
     fun canGoBack(): Boolean = webView.canGoBack()

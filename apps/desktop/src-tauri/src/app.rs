@@ -1,4 +1,4 @@
-﻿//! 启动编排：加载配置、注册共享状态、延迟导航 / 更新检查 / 建浮窗、装配托盘。
+//! 启动编排：加载配置、注册共享状态、延迟导航 / 更新检查 / 建浮窗、装配托盘。
 
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
@@ -17,7 +17,9 @@ const NAV_DELAY: Duration = Duration::from_millis(350);
 const FLOAT_DELAY: Duration = Duration::from_millis(1500);
 
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let cfg = config::load(app.handle());
+    let cfg = config::load(app.handle()).inspect_err(|e| {
+        logging::debug_log(app.handle(), &format!("加载启动配置失败：{e}"));
+    })?;
     // 设置页地址按当前构建模式解析，不能读取主窗口尚未提交的 about:blank。
     let home = windows::settings_url(app.handle()).ok();
     app.manage(HomeUrl::new(home));

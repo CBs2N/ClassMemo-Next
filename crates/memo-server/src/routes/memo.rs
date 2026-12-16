@@ -1,4 +1,4 @@
-﻿//! 备忘录与作业相关路由。
+//! 备忘录与作业相关路由。
 //!
 //! 契约见 `docs/api-contract.md` §3.2（备忘录与作业）、§3.24（覆盖显示）
 //! 与 §7.1（统计口径）。
@@ -74,6 +74,57 @@ pub async fn get_memo(
     Ok(etag_json(&headers, body))
 }
 
+/// 根据非空正文行匹配新旧作业。同文重复项按出现次序一一对应，不能复制一个勾。
+fn remap_progress(
+    records: &mut [memo_core::model::HomeworkDone],
+    date: &str,
+    subject: &str,
+    old: &str,
+    new: &str,
+) {
+    if old == new {
+        return;
+    }
+    let before = sanitize::html_to_text(old);
+    let after = sanitize::html_to_text(new);
+    let mut positions: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
+    let mut count = 0;
+    for line in after.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        positions.entry(line).or_default().push_back(count);
+        count += 1;
+    }
+    let mapping: Vec<_> = before
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| positions.get_mut(s)?.pop_front())
+        .collect();
+    for rec in records.iter_mut().filter(|r| r.date == date) {
+        let Some(progress) = rec.subjects.get_mut(subject) else {
+            continue;
+        };
+        let marked = progress.items.as_deref().unwrap_or_default();
+        let mut items: Vec<i64> = if marked.is_empty() && progress.done == Some(true) {
+            // 早期客户端只存整科完成，按旧作业行展开后再映射。
+            mapping.iter().flatten().map(|&n| n as i64).collect()
+        } else {
+            marked
+                .iter()
+                .filter_map(|&i| mapping.get(i as usize).copied().flatten())
+                .map(|n| n as i64)
+                .collect()
+        };
+        items.sort_unstable();
+        items.dedup();
+        if items.is_empty() {
+            rec.subjects.remove(subject);
+        } else {
+            progress.done = Some(items.len() == count);
+            progress.items = Some(items);
+        }
+    }
+}
+
 /// `POST /api/memo`
 pub async fn save_memo(
     State(state): State<SharedState>,
@@ -125,6 +176,7 @@ pub async fn save_memo(
         match pos {
             Some(i) => {
                 let m = &mut db.memos[i];
+                remap_progress(&mut db.homework_done, &date, &subject, &m.content, &clean);
                 // 内容变了才记历史（最多 10 版，最新在前），否则撤销里全是重复版本
                 if m.content != clean {
                     let mut history = m.history.take().unwrap_or_default();
@@ -146,6 +198,7 @@ pub async fn save_memo(
                 Ok(m.rev)
             }
             None => {
+                remap_progress(&mut db.homework_done, &date, &subject, "", &clean);
                 let id = db.next_id("memos");
                 db.memos.push(Memo {
                     id,
@@ -258,6 +311,7 @@ pub async fn restore_history(
             return Err(ApiError::bad_request("历史版本不存在"));
         };
         let clean = domain::prepare_memo_content(&item.content);
+        remap_progress(&mut db.homework_done, &date, &subject, &m.content, &clean);
         if m.content != clean {
             let mut history = m.history.take().unwrap_or_default();
             history.insert(
@@ -489,6 +543,64 @@ pub async fn long_homeworks(
     Ok(etag_json(&headers, json!({ "longHomeworks": list })))
 }
 
+// 与列表过滤一致：截止日当天仍可见，按实际日历日而非备忘录默认日判断。
+fn validate_due(due: &str, today: &str) -> ApiResult<()> {
+    if !is_ymd(due) || chrono::NaiveDate::parse_from_str(due, "%Y-%m-%d").is_err() {
+        return Err(ApiError::bad_request("截止日期格式错误"));
+    }
+    if due < today {
+        return Err(ApiError::bad_request("截止日期不能早于今天"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    fn progress(old: &str, new: &str, items: &[i64]) -> Option<memo_core::model::SubjectProgress> {
+        let mut row = memo_core::model::HomeworkDone {
+            id: 1,
+            user_id: 1,
+            date: "2026-12-16".into(),
+            subjects: BTreeMap::new(),
+            long: BTreeMap::new(),
+            updated_at: String::new(),
+            extra: Default::default(),
+        };
+        let p = row.subjects.entry("数学".into()).or_default();
+        p.done = Some(true);
+        p.items = Some(items.to_vec());
+        remap_progress(std::slice::from_mut(&mut row), "2026-12-16", "数学", old, new);
+        row.subjects.remove("数学")
+    }
+
+    #[test]
+    fn edits_preserve_only_matching_lines() {
+        let p = progress("<div>甲</div><div>乙</div>", "<div>丙</div><div>甲</div>", &[0, 1]).unwrap();
+        assert_eq!(p.items, Some(vec![1]));
+        assert_eq!(p.done, Some(false));
+        assert!(progress("甲", "乙", &[0]).is_none());
+        assert!(progress("甲", "", &[0]).is_none());
+    }
+
+    #[test]
+    fn duplicates_match_once_and_legacy_marks_follow_old_lines() {
+        let p = progress("甲\n甲", "甲\n乙\n甲\n甲", &[1, 1]).unwrap();
+        assert_eq!(p.items, Some(vec![2]));
+        let p = progress("甲\n乙", "乙", &[]).unwrap();
+        assert_eq!(p.items, Some(vec![0]));
+        assert_eq!(p.done, Some(true));
+    }
+
+    #[test]
+    fn due_includes_today() {
+        assert!(validate_due("2026-12-16", "2026-12-16").is_ok());
+        assert!(validate_due("2026-12-15", "2026-12-16").is_err());
+        assert!(validate_due("2027-02-29", "2026-12-16").is_err());
+    }
+}
+
 /// `POST /api/long-homeworks`
 pub async fn add_long_homework(
     State(state): State<SharedState>,
@@ -500,9 +612,7 @@ pub async fn add_long_homework(
         return Err(ApiError::bad_request("学科无效"));
     }
     let due = str_field(&body, "due");
-    if !is_ymd(&due) {
-        return Err(ApiError::bad_request("截止日期格式错误"));
-    }
+    validate_due(&due, &time::today_ymd())?;
     let content = body
         .get("content")
         .and_then(|v| v.as_str())
@@ -562,8 +672,8 @@ pub async fn update_long_homework(
         return Err(ApiError::bad_request("学科无效"));
     }
     let due = body.get("due").map(|_| str_field(&body, "due"));
-    if due.as_ref().is_some_and(|d| !is_ymd(d)) {
-        return Err(ApiError::bad_request("截止日期格式错误"));
+    if let Some(d) = &due {
+        validate_due(d, &time::today_ymd())?;
     }
     let content = body.get("content").map(|_| {
         body.get("content")

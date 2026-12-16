@@ -73,9 +73,14 @@ pub async fn current_user_from_headers(
     if expired {
         let dead = session.token.clone();
         drop(db);
-        let _ = state.store.mutate(|db| {
+        // 清理过期会话是**非关键副作用**：清不掉也只是这条记录下次再被清一次
+        // （会话本来就已过期，鉴权不会放行），不该让"未登录"的判定失败。
+        // 所以不向上传播，但也不能 `let _ =` 静默吞掉 —— 记 debug 留痕。
+        if let Err(e) = state.store.mutate(|db| {
             db.sessions.retain(|s| s.token != dead);
-        });
+        }) {
+            tracing::debug!("[auth] 清理过期会话失败：{e}");
+        }
         return None;
     }
     db.users.iter().find(|u| u.id == session.user_id).cloned()

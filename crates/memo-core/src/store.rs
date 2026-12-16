@@ -105,7 +105,8 @@ impl Store {
         // 读出磁盘上的所有集合
         let mut on_disk: Map<String, Value> = load_all(&conn)?;
 
-        if on_disk.is_empty() && legacy_json.is_file() {
+        // 直接传入 SQLite 文件路径时，不能把刚创建的空库当成旧 JSON 导入。
+        if on_disk.is_empty() && legacy_json != db_file && legacy_json.is_file() {
             on_disk = migrate_legacy_json(&dir, &legacy_json, &mut conn)?;
         }
 
@@ -117,7 +118,7 @@ impl Store {
                 Ok(d) => d,
                 Err(e) => {
                     let bak = dir.join(format!("classmemo.corrupt-{}", crate::time::now_ms()));
-                    let _ = std::fs::copy(&db_file, &bak);
+                    std::fs::copy(&db_file, &bak)?;
                     return Err(StoreError::Parse(e));
                 }
             }
@@ -341,7 +342,7 @@ fn migrate_legacy_json(
         Ok(v) => v,
         Err(e) => {
             let bak = dir.join(format!("store.json.corrupt-{}", crate::time::now_ms()));
-            let _ = std::fs::copy(legacy_json, &bak);
+            std::fs::copy(legacy_json, &bak)?;
             return Err(StoreError::Parse(e));
         }
     };
@@ -356,7 +357,7 @@ fn migrate_legacy_json(
     // 先验证能被当前模型读出来，避免把不认识的结构写进新库
     if let Err(e) = serde_json::from_value::<Db>(Value::Object(map.clone())) {
         let bak = dir.join(format!("store.json.corrupt-{}", crate::time::now_ms()));
-        let _ = std::fs::copy(legacy_json, &bak);
+        std::fs::copy(legacy_json, &bak)?;
         return Err(StoreError::Parse(e));
     }
 
@@ -379,10 +380,8 @@ fn migrate_legacy_json(
     //     下次启动会把这份旧 JSON 重新导入，已删除的公告、留言、用户全部"复活"；
     //   · 也避免运维按老习惯去改 store.json，改了却完全不生效。
     let backup = dir.join(format!("store.json.{}-{}", MIGRATED_SUFFIX, now));
-    if std::fs::rename(legacy_json, &backup).is_err() {
-        // 跨盘符等 rename 失败的情况退回复制，至少保证有一份快照
-        let _ = std::fs::copy(legacy_json, &backup);
-    }
+    // 两个文件在同一目录。归档失败时明确报错，不能把仍留在原位的旧库当成已归档。
+    std::fs::rename(legacy_json, &backup)?;
     tracing::info!(
         "[store] 已从旧 store.json 导入 {} 个集合到 {}，原文件已归档为 {}（数据以 SQLite 为准）",
         map.len(),
@@ -390,6 +389,18 @@ fn migrate_legacy_json(
         backup.display()
     );
     Ok(map)
+}
+
+#[test]
+fn open_new_sqlite_path_and_reopen_empty_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(SQLITE_FILE);
+    drop(Store::open(&file).unwrap());
+    let store = Store::open(&file).unwrap();
+    store.mutate(|db| db.settings.academic_year = Some("2026-2027".into())).unwrap();
+    drop(store);
+    let reopened = Store::open(dir.path()).unwrap();
+    assert_eq!(reopened.read().settings.academic_year.as_deref(), Some("2026-2027"));
 }
 
 /// `Db` → `Value`

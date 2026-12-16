@@ -2,7 +2,9 @@ package com.cbs2n.classmemo.android.core
 
 import com.cbs2n.classmemo.android.BuildConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -42,6 +44,24 @@ class AppConfigTest {
         )) {
             assertInvalid(raw)
         }
+    }
+
+    @Test
+    fun `uppercase scheme is accepted and normalized to lowercase`() {
+        // 【P3-9】URI.getScheme() 保留原样大小写，"HTTPS://x.com" 也必须认。
+        val config = AppConfig.create(" HTTPS://school.example.com/ ")
+        assertEquals("https://school.example.com", config.baseUrl)
+        assertEquals("https://school.example.com/", config.homeUrl)
+    }
+
+    @Test
+    fun `invalid stored config exposes the reason instead of failing silently`() {
+        // 【P3-9】旧实现是 runCatching{}.getOrNull()：非法地址被静默吞成 null，
+        // 界面只能「再弹一次设置页」，用户完全看不到原因。
+        val result = AppConfig.loadFrom("not a url")
+        assertTrue(result is AppConfig.LoadResult.Invalid)
+        assertFalse((result as AppConfig.LoadResult.Invalid).reason.isBlank())
+        assertNull(AppConfig.fromStored("not a url"))
     }
 
     private fun assertInvalid(raw: String) {

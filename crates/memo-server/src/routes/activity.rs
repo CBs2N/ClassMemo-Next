@@ -241,6 +241,9 @@ pub async fn join(
             if a.participants.iter().any(|p| p.user_id == uid) {
                 return Ok((false, title, capacity, true));
             }
+            if registration_expired(&a.deadline, &time::today_ymd()) {
+                return Err(ApiError::bad_request("活动报名已截止"));
+            }
             if capacity > 0 && a.participants.len() as i64 >= capacity {
                 return Ok((true, title, capacity, false));
             }
@@ -345,13 +348,14 @@ pub async fn close(
     if !can_manage(&act, &me) {
         return Err(ApiError::forbidden_with_message("只有发起人或管理员能操作"));
     }
-    // 关闭 = 切换：已结束的可以重新打开
-    let closed = !act.closed;
-    mutate_db(&state, |db| {
-        if let Some(a) = db.activities.iter_mut().find(|a| a.id == id) {
-            a.closed = closed;
-        }
-    })?;
+    // 在写锁内切换，避免并发操作都从同一个旧状态计算结果。
+    let closed = try_mutate_db(&state, |db| -> ApiResult<bool> {
+        let Some(a) = db.activities.iter_mut().find(|a| a.id == id) else {
+            return Err(ApiError::not_found("活动不存在"));
+        };
+        a.closed = !a.closed;
+        Ok(a.closed)
+    })??;
     broadcast(&state, "activities");
     Ok(ok_with(json!({ "closed": closed })).into_response())
 }
@@ -442,7 +446,12 @@ fn ymd_shape(s: &str) -> String {
     }
 }
 
-/// 是否形如 `H:MM` / `HH:MM`
+/// 截止日当天仍可报名；旧库中无效的日期沿用未填写的语义。
+fn registration_expired(deadline: &str, today: &str) -> bool {
+    is_ymd_shape(deadline) && deadline < today
+}
+
+/// 是否为有效的 `H:MM` / `HH:MM` 时间
 fn is_hm(s: &str) -> bool {
     let Some((h, m)) = s.split_once(':') else {
         return false;
@@ -451,6 +460,8 @@ fn is_hm(s: &str) -> bool {
         && m.len() == 2
         && h.bytes().all(|c| c.is_ascii_digit())
         && m.bytes().all(|c| c.is_ascii_digit())
+        && h.parse::<u8>().is_ok_and(|n| n < 24)
+        && m.parse::<u8>().is_ok_and(|n| n < 60)
 }
 
 /// 时间形状不对就当没填
@@ -475,9 +486,22 @@ mod tests {
     }
 
     #[test]
+    fn registration_includes_deadline_day() {
+        let today = "2026-03-01";
+        assert!(registration_expired("2026-02-28", today));
+        assert!(!registration_expired(today, today));
+        assert!(!registration_expired("2026-03-02", today));
+        assert!(!registration_expired("2026-02-30", today));
+        assert!(!registration_expired("", today));
+    }
+
+    #[test]
     fn time_shape_is_checked() {
         assert!(is_hm("08:30"));
         assert!(is_hm("8:30"));
+        assert!(is_hm("23:59"));
+        assert!(!is_hm("24:00"));
+        assert!(!is_hm("8:60"));
         assert!(!is_hm("8:3"));
         assert!(!is_hm(""));
     }

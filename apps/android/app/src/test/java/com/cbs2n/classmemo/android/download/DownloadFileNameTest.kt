@@ -6,6 +6,18 @@ import org.junit.Test
 
 class DownloadFileNameTest {
     @Test
+    fun `literal percent escapes survive one URL decoding pass`() {
+        assertEquals("A%20B+C.pdf", DownloadFileName.resolve("https://example.test/A%2520B+C.pdf", null, null))
+    }
+
+    @Test
+    fun `semicolon inside quoted filename is not a parameter boundary`() {
+        assertEquals("语文;数学.pdf", DownloadFileName.resolve(
+            "https://example.test/1", "attachment; filename=\"语文;数学.pdf\"; size=42", null,
+        ))
+    }
+
+    @Test
     fun `rfc5987 chinese file name is decoded`() {
         val name = DownloadFileName.resolve(
             "https://example.test/api/attachment/1",

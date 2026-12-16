@@ -91,6 +91,7 @@ async function publish() {
   const controller = new AbortController()
   const { signal } = controller
   uploadController = controller
+  let announcementCreated = false
   publishing.value = true
   try {
     const r = await api.post(
@@ -103,9 +104,13 @@ async function publish() {
       },
       { signal }
     )
+    announcementCreated = true
     if (signal.aborted) return
     // 附件逐个上传（发布成功后再传，失败不影响公告本身）
     const ann = r.announcement
+    // POST 已成功，立即清空发布表单，避免附件中止/失败时误把同一公告再次发布。
+    form.value = { title: '', content: '', expiresAt: '', level: 'normal' }
+    if (filesRef.value) filesRef.value.value = ''
     if (ann && files.length) {
       let okN = 0
       const errors = []
@@ -138,25 +143,30 @@ async function publish() {
         }
       }
       const failN = errors.length
-      uploadError.value = errors.join('；')
+      uploadError.value = failN
+        ? `公告已发布；以下附件上传失败，请勿重复发布公告：${errors.join('；')}`
+        : ''
       if (signal.aborted) {
-        ui.toast('已取消剩余附件上传，公告已保留；补传请重新选择文件', 'info')
-        if (filesRef.value) filesRef.value.value = ''
+        ui.toast('已取消剩余附件上传，公告已保留；请勿重复发布', 'info')
         await load()
+        bumpSaved()
         return
       }
       ui.toast(`公告已发布${okN ? `，附件 ${okN} 个已上传` : ''}${failN ? `（${failN} 个失败）` : ''}`, failN ? 'info' : 'ok')
     } else {
       ui.toast('公告已发布')
     }
-    form.value = { title: '', content: '', expiresAt: '', level: 'normal' } // 级别回默认，免得下一条误发成「紧急」
-    if (filesRef.value) filesRef.value.value = ''
     await load()
     if (signal.aborted) return
     bumpSaved()
   } catch (e) {
     if (signal.aborted || e.name === 'AbortError') return
-    ui.toast(e.message, 'err')
+    ui.toast(
+      announcementCreated
+        ? `公告已发布，但后续操作未完成，请勿重复发布：${e.message}`
+        : `发布结果未确认，请刷新公告列表确认是否已创建；确认前请勿重复发布：${e.message}`,
+      'err',
+    )
   } finally {
     currentUpload = null
     if (uploadController === controller) uploadController = null
@@ -251,12 +261,15 @@ async function remove(a) {
   font-weight: 800;
   margin-bottom: 12px;
 }
+
 .list-title {
   margin-top: 24px;
 }
+
 .form {
   max-width: 640px;
 }
+
 .tip {
   font-size: 12.5px;
   color: var(--text-dim);
@@ -267,20 +280,25 @@ async function remove(a) {
   margin-bottom: 14px;
   line-height: 1.7;
 }
+
 .field {
   margin-bottom: 12px;
 }
+
 .file {
   font-size: 13px;
   padding: 7px 10px;
 }
+
 .btn.wide {
   width: 100%;
 }
+
 .upload-progress {
   margin-bottom: 12px;
   font-size: 12.5px;
 }
+
 .upload-progress .bar {
   margin-top: 6px;
   height: 6px;
@@ -288,30 +306,37 @@ async function remove(a) {
   border-radius: 3px;
   overflow: hidden;
 }
+
 .upload-progress .bar-inner {
   height: 100%;
   background: var(--accent);
   transition: width 0.15s;
 }
+
 .upload-progress .total {
   margin-top: 6px;
   text-align: right;
 }
+
 .upload-cancel {
   margin-top: 8px;
 }
+
 .upload-error {
   margin: 8px 0 12px;
   color: var(--err, #e5484d);
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
+
 .center {
   text-align: center;
 }
+
 .item {
   margin-bottom: 12px;
 }
+
 .item-title {
   font-weight: 700;
   display: flex;
@@ -319,23 +344,28 @@ async function remove(a) {
   gap: 8px;
   flex-wrap: wrap;
 }
+
 .item-content {
   margin-top: 6px;
   font-size: 13.5px;
   white-space: pre-wrap;
   word-break: break-word;
 }
+
 .atts {
   margin-top: 4px;
   font-size: 12px;
 }
+
 .meta {
   margin-top: 6px;
   font-size: 12.5px;
 }
+
 .del {
   margin-top: 8px;
 }
+
 .tag.dim {
   background: var(--hover);
   color: var(--text-dim);

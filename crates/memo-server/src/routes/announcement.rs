@@ -281,8 +281,7 @@ pub async fn upload_attachment(
         crate::routes::misc::verify_attachment_content(ext, &data)?;
         let file_id = gen_file_id();
         let file = format!("{file_id}{ext}");
-        std::fs::write(upload_dir.join(&file), &data)
-            .map_err(|_| ApiError::internal("文件保存失败"))?;
+        crate::routes::misc::write_upload(&upload_dir, &file, &data)?;
         saved = Some((file, mime.to_string(), filename, data.len() as i64));
         break;
     }

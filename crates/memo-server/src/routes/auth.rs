@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use constant_time_eq::constant_time_eq;
 use memo_core::auth;
 use memo_core::model::Session;
 use memo_core::positions;
@@ -16,6 +17,16 @@ use crate::auth::{clear_session_cookie, current_user_from_headers, session_cooki
 use crate::error::{ApiError, ApiResult};
 use crate::routes::helpers::*;
 use crate::state::SharedState;
+
+/// 登录路径的「第二次 bcrypt」是否该用**目标 cost**。
+///
+/// 登录路径固定做**两次** bcrypt，总代价恒为「旧 cost + 新 cost」：
+/// 未知账号走 dummy@12 + dummy@10，已知账号走 verify@旧cost + dummy@新cost
+/// （对密码时第二次换成真正的重哈希）。三条分支耗时一致，
+/// 用响应时间枚举账号就无从下手。详见 `memo_core::auth::verify_pwd_dummy_next`。
+fn second_op_uses_target_cost(hash_cost: Option<u32>) -> bool {
+    hash_cost.map_or(false, |c| c < auth::BCRYPT_COST_NEXT)
+}
 
 /// `POST /api/login`
 pub async fn login(
@@ -42,9 +53,15 @@ pub async fn login(
     };
 
     let Some(user) = user else {
-        // 未知账号：先跑一次同量级的 bcrypt，再回"账号或密码错误"。
+        // 未知账号：跑**两次** bcrypt（目标 cost + 旧 cost），再回"账号或密码错误"。
         // 提示文案本来就一致，但如果不做这一步，响应时间差（约 50-100ms）
         // 仍然能把"账号存在"暴露出来。
+        //
+        // 跑两次而不是一次：渐进重哈希期间库里同时有 cost 10 与 cost 12 两种散列，
+        // 只跑一次会让「已知账号」与「未知账号」的总 bcrypt 开销对不上，
+        // 反而把账号枚举的时序侧信道重新打开。代价组合详见
+        // `memo_core::auth::verify_pwd_dummy_next` 的说明表。
+        verify_pwd_dummy_next_blocking(password.clone()).await;
         verify_pwd_dummy_blocking(password.clone()).await;
         let locked = state.login_guard.lock().record_failure(&username, now);
         return Err(if locked {
@@ -59,8 +76,18 @@ pub async fn login(
     };
 
     // bcrypt 是同步阻塞调用，放到阻塞线程池，避免占住 async worker
-    let ok = verify_pwd_blocking(password.clone(), user.password_hash.clone()).await;
+    let verified_hash = user.password_hash.clone();
+    // 散列用的 cost：决定「第二次 bcrypt」该用哪个 cost，以对齐总耗时
+    let hash_cost = auth::bcrypt_cost_of(&verified_hash);
+    let ok = verify_pwd_blocking(password.clone(), verified_hash.clone()).await;
     if !ok {
+        // 密码错也要补第二次 bcrypt：否则「已知账号 + 错密码」会比「未知账号」快，
+        // 攻击者照样能用响应时间枚举出哪些账号存在。
+        if second_op_uses_target_cost(hash_cost) {
+            verify_pwd_dummy_next_blocking(password.clone()).await;
+        } else {
+            verify_pwd_dummy_blocking(password.clone()).await;
+        }
         let locked = state.login_guard.lock().record_failure(&username, now);
         return Err(if locked {
             ApiError::too_many_with_retry(
@@ -74,6 +101,32 @@ pub async fn login(
     }
 
     state.login_guard.lock().clear(&username);
+
+    // bcrypt cost 渐进升级（老散列 cost 10 → 目标 cost `auth::BCRYPT_COST_NEXT`）。
+    //
+    // * 密码刚校验通过，所以手里有明文，可以重算散列；
+    // * 重算**在写锁之外**做 —— bcrypt 是 CPU 密集的阻塞调用，不能占着库的写锁；
+    // * 重算失败**不让登录失败**：记 warn，继续用旧散列（下次登录再试）；
+    // * 只改散列：不动会话（老会话继续有效），也不动 `pwd_at`（密码本身没变）。
+    // 是否**尝试**过重哈希（而不是重哈希是否成功）：
+    // 尝试过就说明「第二次 bcrypt」已经发生（哪怕它失败了），不能再补一次 dummy，
+    // 否则这一条分支会比其它分支多花一次 bcrypt，耗时又被区分开了。
+    let attempted_rehash = auth::needs_rehash(&verified_hash);
+    let rehash = if attempted_rehash {
+        match hash_pwd_with_cost_blocking(password.clone(), auth::BCRYPT_COST_NEXT).await {
+            Ok(h) => Some(h),
+            Err(e) => {
+                tracing::warn!("[auth] 渐进重哈希失败，继续使用旧散列：{}", e.message);
+                None
+            }
+        }
+    } else {
+        None
+    };
+    // 散列已是目标 cost：第二次 bcrypt 用旧 cost 的 dummy 补齐，总代价与其它分支一致
+    if !attempted_rehash {
+        verify_pwd_dummy_blocking(password.clone()).await;
+    }
 
     // 建会话
     let token = auth::gen_token();
@@ -93,6 +146,14 @@ pub async fn login(
         });
         if let Some(u) = db.users.iter_mut().find(|u| u.id == uid) {
             u.last_login_at = Some(time::now_str());
+            // 只在库里存的**仍是本次登录校验的那个散列**时才覆盖。
+            // 否则"改密码"与"登录"并发时，可能把新密码的散列覆盖回旧密码的，
+            // 用户就再也登不进来了。
+            if let Some(h) = rehash.as_deref() {
+                if constant_time_eq(u.password_hash.as_bytes(), verified_hash.as_bytes()) {
+                    u.password_hash = h.to_string();
+                }
+            }
         }
     })?;
 
@@ -131,9 +192,14 @@ pub async fn logout(
                     )
                 })
         };
-        let _ = state.store.mutate(|db| {
+        // 删会话失败**不阻断登出**：用户手里的 cookie 照样会被清掉，
+        // 顶多是这条会话残留在库里（过期后自然失效，不会再放行）。
+        // 但不能静默吞掉 —— 残留会话等于"登出后旧会话还能用"，必须 warn 留痕。
+        if let Err(e) = state.store.mutate(|db| {
             db.sessions.retain(|s| s.token != token);
-        });
+        }) {
+            tracing::warn!("[auth] 登出时删除会话失败：{e}");
+        }
         if let Some((uid, username)) = who {
             state.ws.kick_user(uid);
             if let Some(username) = username {
@@ -178,12 +244,17 @@ pub async fn me(
         log(&state, &user.username, "access", "", "访问网站");
     }
     if now - last_seen > 60 * 1000 {
-        let _ = state.store.mutate(|db| {
+        // 更新"最后在线时间"是**非关键副作用**：写不进去只是这个时间不准，
+        // 不该让 /api/me 整个失败（前端靠它判断登录态）。
+        // 所以不向上传播，但也不能静默吞掉 —— warn 留痕。
+        if let Err(e) = state.store.mutate(|db| {
             db.users
                 .iter_mut()
                 .find(|u| u.id == user.id)
                 .map(|u| u.last_seen_at = Some(time::now_str()));
-        });
+        }) {
+            tracing::warn!("[auth] 更新最后在线时间失败：{e}");
+        }
     }
 
     Ok(Json(json!({ "user": auth::public_user(&user) })).into_response())
@@ -563,4 +634,80 @@ pub fn is_https(headers: &axum::http::HeaderMap) -> bool {
         .next_back()
         .map(|s| s.eq_ignore_ascii_case("https"))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderMap;
+
+    /// 造一个只带 `X-Forwarded-Proto` 的请求头
+    fn headers_with_proto(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-proto",
+            value.parse().expect("X-Forwarded-Proto 应是合法头值"),
+        );
+        headers
+    }
+
+    /// 反代带了 `X-Forwarded-Proto: https` → cookie 必须带 `Secure`
+    #[test]
+    fn second_op_cost_keeps_login_timing_uniform() {
+        // 登录路径固定做两次 bcrypt，总代价恒为「旧 cost + 新 cost」。
+        // 散列已是目标 cost → 第二次用旧 cost 的 dummy；低于目标 → 第二次用新 cost。
+        assert!(second_op_uses_target_cost(Some(10)));
+        assert!(second_op_uses_target_cost(Some(11)));
+        assert!(!second_op_uses_target_cost(Some(12)));
+        assert!(!second_op_uses_target_cost(Some(13)));
+        // 散列解析不出来（空串/坏格式）→ 按「已是目标 cost」处理，用旧 cost dummy
+        assert!(!second_op_uses_target_cost(None));
+    }
+
+    #[test]
+    fn https_forwarded_proto_yields_secure_cookie() {
+        let headers = headers_with_proto("https");
+        assert!(is_https(&headers), "https 应判为 HTTPS");
+        let cookie = session_cookie("tok", 3_600_000, is_https(&headers));
+        assert!(cookie.contains("Secure"), "cookie 应带 Secure：{cookie}");
+    }
+
+    /// 反代**没带**该头 → cookie 不带 `Secure`
+    ///
+    /// 这正是"反代没配 `X-Forwarded-Proto` → Cookie 缺 Secure"的现状，
+    /// 行为由服务器侧的 nginx 修正，这里只把现状钉住，不改逻辑。
+    #[test]
+    fn missing_forwarded_proto_yields_non_secure_cookie() {
+        let headers = HeaderMap::new();
+        assert!(!is_https(&headers), "缺该头应判为非 HTTPS");
+        let cookie = session_cookie("tok", 3_600_000, is_https(&headers));
+        assert!(!cookie.contains("Secure"), "cookie 不应带 Secure：{cookie}");
+    }
+
+    /// 多层反代：只认**最右**（离我们最近那一跳）的值
+    #[test]
+    fn multi_value_forwarded_proto_takes_rightmost() {
+        // "客户端说是 https，最后一跳其实是 http" → 取 http → 非 HTTPS
+        let headers = headers_with_proto("https, http");
+        assert!(!is_https(&headers), "最右是 http，应判为非 HTTPS");
+        // 反过来：最右是 https → HTTPS
+        let headers = headers_with_proto("http, https");
+        assert!(is_https(&headers), "最右是 https，应判为 HTTPS");
+    }
+
+    /// cookie 无论 secure 与否，都必须带 `HttpOnly` 与 `SameSite=Lax`
+    #[test]
+    fn session_cookie_always_has_httponly_and_samesite_lax() {
+        for secure in [true, false] {
+            let cookie = session_cookie("tok", 3_600_000, secure);
+            assert!(
+                cookie.contains("HttpOnly"),
+                "cookie 应带 HttpOnly：{cookie}"
+            );
+            assert!(
+                cookie.contains("SameSite=Lax"),
+                "cookie 应带 SameSite=Lax：{cookie}"
+            );
+        }
+    }
 }

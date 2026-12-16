@@ -130,7 +130,8 @@ function toggleSubjectDone(s) {
   }
   const cur = currentDate.value
   const key = `${cur}/${s}`
-  const nowDone = !doneStore.done[key]
+  const nowDone = !isSubjectDone(s)
+  for (const i of doneStore.checkedItemIndexes(cur, s)) delete doneStore.done[`${key}/${i}`]
   lines.forEach((_, i) => {
     const k = `${cur}/${s}/${i}`
     if (nowDone) doneStore.done[k] = true
@@ -223,28 +224,52 @@ function maybeCelebrate() {
 /* ---------- 数据加载 ---------- */
 // 翻日期/刷新可能并发：只认最后一次请求的结果，避免慢请求回头覆盖新日期
 let loadSeq = 0
+let longSeq = 0
+let disposed = false
+const targetDate = ref('')
+const calendarDate = ref(calendarTodayYmd())
 async function loadMemo(date) {
+  if (disposed) return
   const seq = ++loadSeq
+  targetDate.value = date
+  calendarDate.value = calendarTodayYmd()
   const url = date ? `/api/memo?date=${encodeURIComponent(date)}` : '/api/memo'
-  const data = await api.get(url)
-  if (seq !== loadSeq) return
-  memoData.value = data
-  // 打勾状态要先拿到再渲染，不然卡片会先闪一下「没勾」
-  await doneStore.loadDoneState(data.date)
-  if (seq !== loadSeq) return
-  // 日期同步进 URL（?date=），方便分享与刷新回到同一天
-  if (route.query.date !== data.date) router.replace({ query: { ...route.query, date: data.date } })
+  try {
+    const data = await api.get(url)
+    if (seq !== loadSeq) return
+    await doneStore.loadDoneState(data.date)
+    if (seq !== loadSeq) return
+    if (currentDate.value && currentDate.value !== data.date) {
+      modalSubject.value = ''
+      banner.value = ''
+      congratsPending.value = null
+    }
+    memoData.value = data
+    if (route.query.date !== data.date) {
+      const query = { ...route.query, date: data.date }
+      if (!loading.value) delete query.subject
+      await router.replace({ query })
+    }
+    return seq === loadSeq
+  } catch (e) {
+    if (seq === loadSeq) throw e
+  } finally {
+    if (seq === loadSeq) targetDate.value = ''
+  }
 }
 
 async function loadLongHws() {
+  const seq = ++longSeq
   try {
     const r = await api.get('/api/long-homeworks')
+    if (disposed || seq !== longSeq) return
     longHws.value = r.longHomeworks || []
     longHwsLoaded.value = true
     // 名单到齐后再判一次：要是同学在它到之前就把最后一科勾完了，这一下能把弹窗补上
     celebrateIfDone()
-  } catch {
-    longHws.value = []
+  } catch (e) {
+    if (disposed || seq !== longSeq) return
+    ui.toast(`长作业加载失败：${e.message}`, 'err')
     longHwsLoaded.value = false
   }
   maybeCelebrate()
@@ -252,13 +277,24 @@ async function loadLongHws() {
 
 function shiftDay(delta) {
   if (!currentDate.value) return
-  loadMemo(shiftDateStr(currentDate.value, delta)).catch((e) => ui.toast(e.message, 'err'))
+  loadMemo(shiftDateStr(targetDate.value || currentDate.value, delta)).catch((e) => ui.toast(e.message, 'err'))
 }
 function onPickDate(e) {
-  if (e.target.value) loadMemo(e.target.value).catch((err) => ui.toast(err.message, 'err'))
+  const date = e.target.value
+  e.target.value = targetDate.value || currentDate.value
+  if (date) loadMemo(date).catch((err) => ui.toast(err.message, 'err'))
 }
-function goToday() {
-  if (todayDate.value) loadMemo(todayDate.value).catch((err) => ui.toast(err.message, 'err'))
+async function goToday() {
+  const seq = loadSeq
+  try {
+    const today = await api.get('/api/today')
+    if (disposed || seq !== loadSeq) return
+    todayDate.value = today.date
+    await loadMemo(today.date)
+    loadLongHws()
+  } catch (e) {
+    ui.toast(e.message, 'err')
+  }
 }
 
 /* ---------- override 提示条 ---------- */
@@ -274,7 +310,7 @@ const overrideTip = computed(() => {
 async function onSaved(subject) {
   modalSubject.value = ''
   try {
-    await loadMemo(currentDate.value)
+    if (!(await loadMemo(currentDate.value))) return
     // 作业项数变化后，旧的逐项打勾记录可能失效：按新内容重算该科整体完成状态
     syncSubject(subject)
     loadLongHws()
@@ -285,7 +321,7 @@ async function onSaved(subject) {
 }
 async function onRestored(subject) {
   try {
-    await loadMemo(currentDate.value)
+    if (!(await loadMemo(currentDate.value))) return
     syncSubject(subject)
   } catch (e) {
     ui.toast(e.message, 'err')
@@ -303,11 +339,13 @@ const onOnline = () => doneStore.retryPendingSync()
 onMounted(async () => {
   try {
     const today = await api.get('/api/today')
+    if (disposed) return
     todayDate.value = today.date
     // 支持从班级日历/课表跳转直达：?date=YYYY-MM-DD / ?subject=学科
     const qs = route.query
-    const okDate = /^\d{4}-\d{2}-\d{2}$/.test(qs.date || '') && !isNaN(Date.parse(qs.date))
+    const okDate = typeof qs.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(qs.date) && shiftDateStr(qs.date, 0) === qs.date
     await loadMemo(okDate ? qs.date : today.date)
+    if (disposed) return
     loadLongHws()
     if (qs.subject && subjects.value.includes(qs.subject)) modalSubject.value = String(qs.subject)
   } catch (e) {
@@ -315,6 +353,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  if (disposed) return
   // 断网时打勾留在待补传队列里，网一回来就自动补上
   window.addEventListener('online', onOnline)
   offMemo = onWs('memo-update', (msg) => {
@@ -330,22 +369,25 @@ onMounted(async () => {
       ui.toast(`📚 ${msg.date} 的作业已更新`)
       return
     }
-    loadMemo(currentDate.value)
+    loadMemo(targetDate.value || currentDate.value)
       .then(() => ui.toast('📚 作业已更新'))
       .catch((e) => ui.toast(e.message, 'err'))
   })
   offLong = onWs('longhw', () => loadLongHws())
   // 同一个账号在别的设备上勾了作业 → 这台设备也立刻跟上
   offDone = onWs('homework-done', () => {
-    if (currentDate.value) doneStore.loadDoneState(currentDate.value)
+    if (currentDate.value) doneStore.loadDoneState(targetDate.value || currentDate.value)
   })
   // 断线期间错过的更新不会重放：重连后按当前日期补拉一次
   offReconnect = onWsReconnect(() => {
-    if (currentDate.value) loadMemo(currentDate.value).catch((e) => ui.toast(e.message, 'err'))
+    if (currentDate.value) loadMemo(targetDate.value || currentDate.value).catch((e) => ui.toast(e.message, 'err'))
     loadLongHws()
   })
 })
 onBeforeUnmount(() => {
+  disposed = true
+  loadSeq++
+  doneStore.dispose()
   window.removeEventListener('online', onOnline)
   if (offMemo) offMemo()
   if (offLong) offLong()
@@ -377,7 +419,7 @@ function dismissBanner() {
       <div class="top-right">
         <RouterLink to="/stats" class="btn ghost" title="作业量统计">📊 统计</RouterLink>
         <button v-if="currentDate && currentDate !== todayDate" class="btn ghost" @click="goToday">返回今天</button>
-        <input type="date" class="input date-input" :value="currentDate" title="选择日期查看历史备忘录" @change="onPickDate" />
+        <input type="date" class="input date-input" :disabled="loading" :value="targetDate || currentDate" title="选择日期查看历史备忘录" @change="onPickDate" />
       </div>
     </div>
 
@@ -405,7 +447,7 @@ function dismissBanner() {
     </div>
 
     <!-- 默认显示管理面板 -->
-    <OverridePanel v-if="ovOpen" @close="ovOpen = false" @changed="reloadMemo" />
+    <OverridePanel v-if="ovOpen" @close="ovOpen = false" @changed="goToday" />
 
     <!-- 打勾待同步提示条（断网时出现，点一下重试） -->
     <div v-if="pendingCount" class="sync-tip" @click="doneStore.retryPendingSync()">
@@ -414,7 +456,7 @@ function dismissBanner() {
 
     <!-- 学科卡片网格 -->
     <div v-if="loading" class="card loading-card">加载中…</div>
-    <div v-else class="memo-grid">
+    <div v-else class="memo-grid" :inert="!!targetDate && targetDate !== currentDate">
       <div
         v-for="(s, idx) in subjects"
         :key="s"
@@ -462,7 +504,7 @@ function dismissBanner() {
       :subject="modalSubject"
       :memo="memos[modalSubject] || {}"
       :date="currentDate"
-      :today-date="todayDate"
+      :today-date="calendarDate"
       :long-hws="longHws"
       :done-store="doneStore"
       :is-admin="isAdmin"
@@ -481,7 +523,7 @@ function dismissBanner() {
     <LongHwPanel
       :open="lhPanel.open"
       :subjects="subjects"
-      :today-date="todayDate"
+      :today-date="calendarDate"
       :preselect="lhPanel.subject"
       @close="lhPanel.open = false"
       @added="loadLongHws"

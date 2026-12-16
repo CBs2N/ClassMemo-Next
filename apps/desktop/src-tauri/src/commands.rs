@@ -1,11 +1,11 @@
-﻿//! 暴露给前端的 Tauri 命令。函数名与返回值结构是 IPC 契约，不可随意改。
+//! 暴露给前端的 Tauri 命令。函数名与返回值结构是 IPC 契约，不可随意改。
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::app::CLIENT_VERSION;
 use crate::client_update;
-use crate::config::{self, Config};
+use crate::config::Config;
 use crate::logging;
 use crate::server;
 use crate::state::{AppState, RuntimeInfo};
@@ -16,6 +16,7 @@ use crate::windows;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiState {
+    client_update: Option<client_update::UpdateStatus>,
     client_version: &'static str,
     web_version: String,
     last_check: String,
@@ -33,13 +34,6 @@ pub struct UiState {
     server_base: String,
 }
 
-/// 改配置的通用路径：锁内只改内存，返回快照供锁外落盘。
-fn mutate_config(state: &AppState, apply: impl FnOnce(&mut Config)) -> Result<Config, String> {
-    let mut cfg = state.lock_config()?;
-    apply(&mut cfg);
-    Ok(cfg.clone())
-}
-
 #[tauri::command]
 pub fn get_state(app: AppHandle, state: State<'_, AppState>) -> UiState {
     let cfg = state.config_snapshot().unwrap_or_else(|e| {
@@ -52,6 +46,7 @@ pub fn get_state(app: AppHandle, state: State<'_, AppState>) -> UiState {
     });
     let server_base = cfg.base();
     UiState {
+        client_update: rt.client_update,
         client_version: CLIENT_VERSION,
         web_version: rt.web_version,
         last_check: rt.last_check,
@@ -189,8 +184,8 @@ pub fn set_auto_check(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<(), String> {
-    let snapshot = mutate_config(&state, |c| c.auto_check = enabled)?;
-    config::save(&app, &snapshot)
+    state.save_change(&app, |c| c.auto_check = enabled)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -199,8 +194,8 @@ pub fn set_auto_float(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<(), String> {
-    let snapshot = mutate_config(&state, |c| c.auto_float = enabled)?;
-    config::save(&app, &snapshot)
+    state.save_change(&app, |c| c.auto_float = enabled)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -212,8 +207,19 @@ pub fn set_server_base(
     let cleaned = base.trim().trim_end_matches('/').to_string();
     // 先校验再落盘：非法地址不应该写进 config.json（写进去下次启动就再也连不上）
     server::validate_server_base(&cleaned)?;
-    let snapshot = mutate_config(&state, |c| c.server_base = cleaned)?;
-    config::save(&app, &snapshot)?;
+    let mut changed = false;
+    let snapshot = state.save_change(&app, |c| {
+        let previous = c.base();
+        c.server_base = cleaned;
+        changed = previous != c.base();
+        if changed {
+            c.last_web_version.clear();
+            c.last_entry.clear();
+        }
+    })?;
+    if changed {
+        *state.lock_runtime()? = RuntimeInfo::default();
+    }
 
     windows::open_platform(&app, &state, true)?;
     if let Some(w) = app.get_webview_window(windows::FLOAT) {
@@ -284,8 +290,8 @@ pub fn float_set_opacity(
     } else {
         value.clamp(0.7, 1.0)
     };
-    let snapshot = mutate_config(&state, |c| c.float_opacity = value)?;
-    config::save(&app, &snapshot)
+    state.save_change(&app, |c| c.float_opacity = value)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -294,8 +300,8 @@ pub fn float_set_focus_mode(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<(), String> {
-    let snapshot = mutate_config(&state, |c| c.float_focus_mode = enabled)?;
-    config::save(&app, &snapshot)
+    state.save_change(&app, |c| c.float_focus_mode = enabled)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -305,8 +311,8 @@ pub fn float_set_simulate(
     day: u8,
 ) -> Result<(), String> {
     let day = if day > 5 { 0 } else { day };
-    let snapshot = mutate_config(&state, |c| c.float_simulate_day = day)?;
-    config::save(&app, &snapshot)
+    state.save_change(&app, |c| c.float_simulate_day = day)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -315,9 +321,15 @@ pub fn float_set_auto_start(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<(), String> {
+    let previous = state.config_snapshot()?.auto_start;
     apply_auto_start(enabled)?;
-    let snapshot = mutate_config(&state, |c| c.auto_start = enabled)?;
-    config::save(&app, &snapshot)
+    if let Err(e) = state.save_change(&app, |c| c.auto_start = enabled) {
+        if previous != enabled {
+            apply_auto_start(previous).map_err(|rollback| format!("{e}；恢复自启失败：{rollback}"))?;
+        }
+        return Err(e);
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

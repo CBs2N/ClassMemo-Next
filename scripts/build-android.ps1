@@ -187,12 +187,10 @@ try {
         url = "/downloads/$apkName"
         size = $sizeText
         sha256 = $hash
-    } | ConvertTo-Json
-    [System.IO.File]::WriteAllText(
-        (Join-Path $manifestDir 'android.json'),
-        $manifest,
-        (New-Object System.Text.UTF8Encoding($false))
-    )
+    } | ConvertTo-Json -Compress
+    # ConvertTo-Json 默认是 4 空格缩进 + 冒号后两个空格 + CRLF，与 prettier 口径不一致，
+    # 会让 pre-commit 的 prettier --check 拦下；统一交给 normalize-json.mjs 归一。
+    $manifest | node (Join-Path $repo 'scripts\normalize-json.mjs') (Join-Path $manifestDir 'android.json')
 
     # The Web bundle must be built only after its APK and manifest are current.
     & pnpm --dir (Join-Path $repo 'apps\web') build

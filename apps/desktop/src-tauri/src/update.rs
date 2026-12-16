@@ -64,18 +64,19 @@ pub fn do_check(app: &AppHandle, state: &AppState) -> Result<CheckResult, String
     let base = state.config_snapshot()?.base();
     let (version, entry) = server::fetch_web_meta(&base)?;
 
-    // 锁内只做内存运算；落盘与窗口刷新都放到锁外
-    let (decision, changed) = {
+    // 网络请求期间可能已经切换站点，旧响应不能覆盖新站点的版本信息。
+    let decision = {
         let mut cfg = state.lock_config()?;
+        if cfg.base() != base {
+            return Err("服务器地址已更改，请重新检查更新".into());
+        }
         let decision = evaluate(&cfg.last_web_version, &cfg.last_entry, &version, &entry);
-        let dirty = record(&mut cfg, &version, &entry);
-        (decision, if dirty { Some(cfg.clone()) } else { None })
-    };
-    if let Some(cfg) = changed {
-        config::save(app, &cfg)?;
-    }
-
-    {
+        if decision.dirty {
+            let mut next = cfg.clone();
+            record(&mut next, &version, &entry);
+            config::save(app, &next)?;
+            *cfg = next;
+        }
         let mut rt = state.lock_runtime()?;
         // 拿不到版本号时保留上一次显示值，不要用空串把 UI 上的版本号抹掉
         if !version.is_empty() {
@@ -83,7 +84,8 @@ pub fn do_check(app: &AppHandle, state: &AppState) -> Result<CheckResult, String
         }
         rt.last_check = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         rt.has_update = decision.has_update;
-    }
+        decision
+    };
 
     if decision.has_update && !decision.first_run {
         windows::reload_web_window(app, &base);

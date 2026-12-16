@@ -25,6 +25,7 @@ watch(
   () => props.open,
   (v) => {
     if (!v) return
+    content.value = ''
     subject.value = props.subjects.includes(props.preselect) ? props.preselect : props.subjects[0] || ''
     due.value = props.todayDate
     msg.value = ''
@@ -33,13 +34,14 @@ watch(
 )
 
 async function save() {
+  if (saving.value) return
   msg.value = ''
   if (!content.value.trim()) {
     msg.value = '作业内容不能为空'
     return
   }
-  if (!due.value) {
-    msg.value = '请选择截止日期'
+  if (!due.value || due.value < props.todayDate) {
+    msg.value = '请选择今天或以后的截止日期'
     return
   }
   saving.value = true
@@ -59,8 +61,8 @@ async function save() {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="mask" @click.self="emit('close')">
-      <div class="box">
+    <div v-if="open" class="mask" @click.self="!saving && emit('close')">
+      <div class="box" :inert="saving">
         <div class="head">
           <b>➕ 添加长作业</b>
           <button class="btn ghost sm" @click="emit('close')">✕</button>
@@ -78,7 +80,7 @@ async function save() {
         </div>
         <div class="field">
           <label>截止日期（当天仍显示）</label>
-          <input v-model="due" type="date" class="input" />
+          <input v-model="due" type="date" class="input" :min="todayDate" />
         </div>
         <button class="btn primary" style="width: 100%" :disabled="saving" @click="save">保存长作业</button>
         <div v-if="msg" class="msg">{{ msg }}</div>
@@ -94,10 +96,11 @@ async function save() {
   z-index: 300; /* 盖住学科详情模态（BaseModal 250） */
   display: grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgb(0 0 0 / 50%);
   backdrop-filter: blur(2px);
   padding: 16px;
 }
+
 .box {
   width: min(560px, calc(100vw - 32px));
   max-height: 86vh;
@@ -111,11 +114,13 @@ async function save() {
   box-shadow: var(--shadow-lg);
   padding: 16px 18px 18px;
 }
+
 .head {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
+
 .tip {
   font-size: 13px;
   line-height: 1.6;
@@ -125,6 +130,7 @@ async function save() {
   border-radius: var(--radius-sm);
   padding: 9px 12px;
 }
+
 .msg {
   font-size: 13px;
   color: var(--danger);

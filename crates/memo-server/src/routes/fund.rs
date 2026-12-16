@@ -1,4 +1,4 @@
-﻿//! 班费与收支。
+//! 班费与收支。
 //!
 //! 契约见 `docs/api-contract.md` §3.10、§7.10。
 //!
@@ -153,17 +153,15 @@ pub async fn delete_fund(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     let id = id.trim().parse::<i64>().unwrap_or(-1);
-    let removed = {
-        let db = state.store.read();
-        db.funds.iter().find(|f| f.id == id).cloned()
-    };
+    // 在同一把写锁下取出实际删除的记录，避免漏清理并发上传成功的凭据。
+    let removed = mutate_db(&state, |db| {
+        let index = db.funds.iter().position(|f| f.id == id)?;
+        Some(db.funds.remove(index))
+    })?;
     let Some(rec) = removed else {
         return Err(ApiError::not_found("记录不存在"));
     };
     // 先提交元数据；写库失败时保留文件，避免账上还引用着已删除的凭据。
-    mutate_db(&state, |db| {
-        db.funds.retain(|f| f.id != id);
-    })?;
     for att in rec.attachments.iter().flatten() {
         if let Err(e) = crate::routes::misc::remove_attachment_file(
             &state.config.upload_dir(),
@@ -228,8 +226,7 @@ pub async fn upload_attachment(
         let size = data.len() as i64;
         let file_id = gen_file_id();
         let file = format!("{file_id}{ext}");
-        std::fs::write(upload_dir.join(&file), &data)
-            .map_err(|_| ApiError::internal("文件保存失败"))?;
+        crate::routes::misc::write_upload(&upload_dir, &file, &data)?;
         saved = Some((file, mime.to_string(), filename, size));
         break;
     }
@@ -407,6 +404,9 @@ fn parse_money(body: &Value) -> ApiResult<(String, String, f64, String)> {
     // 两位小数转换在极大值上会溢出成 inf/nan，那种"金额"存进去会让汇总全变 NaN
     if !amount.is_finite() {
         return Err(ApiError::bad_request("金额过大"));
+    }
+    if amount == 0.0 {
+        return Err(ApiError::bad_request("金额四舍五入后不能小于 0.01 元"));
     }
     let desc: String = str_field(body, "desc").chars().take(DESC_MAX).collect();
     Ok((date, kind, amount, desc))
@@ -624,6 +624,23 @@ mod tests {
             parse_money(&bad_amount).unwrap_err().message,
             "金额需为正数"
         );
+    }
+
+    #[test]
+    fn receipt_save_preserves_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        use crate::routes::misc::write_upload;
+        write_upload(dir.path(), "receipt.jpg", b"first").unwrap();
+        assert!(write_upload(dir.path(), "receipt.jpg", b"second").is_err());
+        assert_eq!(std::fs::read(dir.path().join("receipt.jpg")).unwrap(), b"first");
+    }
+
+    #[test]
+    fn money_rejects_zero_after_rounding() {
+        let mut body = json!({ "date": "2026-01-01", "type": "income", "amount": 0.001 });
+        assert!(parse_money(&body).is_err());
+        body["amount"] = json!(0.005);
+        assert_eq!(parse_money(&body).unwrap().2, 0.01);
     }
 
     #[test]

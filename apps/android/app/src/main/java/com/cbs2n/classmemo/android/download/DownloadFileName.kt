@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets
 /** 从响应头/URL 推导安全、可读的下载文件名（纯函数，便于单测）。 */
 object DownloadFileName {
     private val RFC5987 = Regex("""filename\*\s*=\s*UTF-8''([^;]+)""", RegexOption.IGNORE_CASE)
-    private val PLAIN = Regex("""filename\s*=\s*"?([^";]+)"?""", RegexOption.IGNORE_CASE)
+    private val PLAIN = Regex("""filename\s*=\s*(?:"([^"]*)"|([^";]+))""", RegexOption.IGNORE_CASE)
     private val ILLEGAL = Regex("""[\\/:*?"<>|\u0000-\u001f]""")
     private const val MAX_LENGTH = 120
 
@@ -18,7 +18,7 @@ object DownloadFileName {
     ): String {
         val headerName = contentDisposition?.let(::fromDisposition)
         val urlName = runCatching {
-            URI(url).path?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            URI(url).rawPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         }.getOrNull()?.let(::decode)
         val fallbackExt = mimeType?.substringAfterLast('/', "")?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }
         val raw = headerName ?: urlName ?: ("classmemo-download" + fallbackExt?.let { ".$it" }.orEmpty())
@@ -39,7 +39,8 @@ object DownloadFileName {
 
     private fun fromDisposition(header: String): String? {
         RFC5987.find(header)?.groupValues?.getOrNull(1)?.let { return decode(it.trim()) }
-        return PLAIN.find(header)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        val match = PLAIN.find(header) ?: return null
+        return (match.groups[1] ?: match.groups[2])?.value?.trim()?.takeIf { it.isNotBlank() }
     }
 
     private fun decode(value: String): String = runCatching {

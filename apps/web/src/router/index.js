@@ -8,10 +8,10 @@ const routes = [
   { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true, title: '登录' } },
 
   { path: '/', name: 'home', component: () => import('../views/HomeView.vue'), meta: { title: '首页' } },
-  { path: '/memo', name: 'memo', component: () => import('../legacy/MemoView-OfrlZ9Jz.js').then(module => module.default), meta: { title: '备忘录' } },
+  { path: '/memo', name: 'memo', component: () => import('../views/MemoView.vue'), meta: { title: '备忘录' } },
   { path: '/timetable', name: 'timetable', component: () => import('../legacy/TimetableView-CcWpkOu7.js').then(module => module.default), meta: { title: '课表' } },
   { path: '/weather', name: 'weather', component: () => import('../legacy/WeatherView-DVnL5tp6.js').then(module => module.default), meta: { title: '天气' } },
-  { path: '/ai', name: 'ai', component: () => import('../legacy/AiView-BNouNQXS.js').then(module => module.default), meta: { title: 'AI' } },
+  { path: '/ai', name: 'ai', component: () => import('../views/AiView.vue'), meta: { title: 'AI' } },
   { path: '/dino', name: 'dino', component: () => import('../views/DinoView.vue'), meta: { title: 'Entertainment' } },
 
   { path: '/calendar', name: 'calendar', component: () => import('../legacy/CalendarView-BcjThOj-.js').then(module => module.default), meta: { title: '日历' } },
@@ -20,7 +20,7 @@ const routes = [
   { path: '/vote', name: 'vote', component: () => import('../legacy/VoteView-CF2lzT9p.js').then(module => module.default), meta: { title: '投票' } },
   { path: '/activities', name: 'activities', component: () => import('../legacy/ActivitiesView-CahepZfb.js').then(module => module.default), meta: { title: '活动' } },
   { path: '/messages', name: 'messages', component: () => import('../legacy/MessagesView-iWkZ_vU1.js').then(module => module.default), meta: { title: '消息' } },
-  { path: '/admin', name: 'admin', component: () => import('../legacy/AdminView--qWGfZWL.js').then(module => module.default), meta: { title: '后台', manager: true } },
+  { path: '/admin', name: 'admin', component: () => import('../views/AdminView.vue'), meta: { title: '后台', manager: true } },
 
   { path: '/me', name: 'me', component: () => import('../legacy/MeView-bXoDQp3F.js').then(module => module.default), meta: { title: '我的' } },
   { path: '/download', name: 'download', component: () => import('../legacy/DownloadView-DRBS4Xy3.js').then(module => module.default), meta: { title: '下载' } },

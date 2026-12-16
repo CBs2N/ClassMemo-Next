@@ -3,7 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!--
+      兜底 CSP：静态托管 / 离线直出（拿不到服务端响应头）时同样生效。
+      比服务端响应头更严：script-src 不带 'unsafe-inline'。
+      依据（对 dist 产物实测）：index.html 只有带 src 的 module 脚本，没有内联 <script>；
+      产物里没有 document.write / createElement('script') / eval；
+      富文本净化只保留 color/background-color，AI Markdown 先整体转义再渲染，
+      因此不存在内联事件属性，去掉 'unsafe-inline' 不会白屏。
+      style-src 保留 'unsafe-inline'：Vue 的 style 绑定与富文本里的 style 属性需要它。
+      注意：meta CSP 不支持 frame-ancestors（写进去会被忽略），点击劫持防护只能靠服务端响应头。
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' https:; connect-src 'self' ws: wss: ipc: http://ipc.localhost https://ipc.localhost; frame-src https://music.163.com https://player.bilibili.com https://i.y.qq.com; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
+    <!-- PWA：可安装到主屏幕。仓库内暂无成套 PNG 图标，图标先复用现成的 favicon.svg。 -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>我的班级 · 班级门户</title>
   </head>
   <body>

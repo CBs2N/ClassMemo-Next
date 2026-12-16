@@ -1,7 +1,7 @@
 //! 路由层公用的小工具。
 //!
 //! 这些是"每个接口都要用一点点"的重复逻辑，集中放这里，
-//! 免得 142 个路由各写一遍。
+//! 免得 147 个路由各写一遍。
 
 use axum::Json;
 use axum::extract::FromRequest;
@@ -15,6 +15,12 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{ApiError, ApiResult};
 use crate::state::SharedState;
+
+/// JSON 请求体字节上限（12MB）。
+///
+/// 与 `lib.rs` 里套在全局路由上的 `DefaultBodyLimit::max(...)` 是同一个值。
+/// 集中定义在这里，避免两处数字对不上（超限提示文案会跟着错）。
+pub const JSON_BODY_MAX: usize = 12 * 1024 * 1024;
 
 /// 宽松的 JSON body 提取器
 ///
@@ -34,7 +40,7 @@ where
         // 手工取 body，避免 axum 的默认 body limit 与 Content-Type 限制
         let bytes = axum::body::Bytes::from_request(req, state)
             .await
-            .map_err(|_| ApiError::bad_request("请求体格式错误"))?;
+            .map_err(json_body_rejection)?;
         if bytes.is_empty() {
             // 空 body 当成 `{}`，让必填字段的校验自己报错（文案更准）
             let empty = serde_json::from_str::<T>("{}")
@@ -44,6 +50,37 @@ where
         let value = serde_json::from_slice::<T>(&bytes)
             .map_err(|e| ApiError::bad_request(format!("请求参数格式错误：{e}")))?;
         Ok(JsonBody(value))
+    }
+}
+
+/// `Bytes` 提取失败 → API 错误
+///
+/// axum 0.8 的 `BytesRejection` 只有一个变体 `FailedToBufferBody`，
+/// 内层再分两种：
+/// * `LengthLimitError` —— 请求体超过 `DefaultBodyLimit`（12MB），**必须回 413**；
+/// * `UnknownBodyError` —— 其它读 body 失败（连接中断等），回 400。
+///
+/// 以前这里把**所有**失败一律映射成 400，跟上传路由的 413 语义不一致
+/// （上传路由见 `misc::multipart_error`，超限保留 413）。现在口径统一。
+fn json_body_rejection(e: axum::extract::rejection::BytesRejection) -> ApiError {
+    use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
+    let too_large = match &e {
+        BytesRejection::FailedToBufferBody(inner) => match inner {
+            FailedToBufferBody::LengthLimitError(_) => true,
+            FailedToBufferBody::UnknownBodyError(_) => false,
+            // `FailedToBufferBody` 是 `#[non_exhaustive]`：兜底看状态码
+            _ => inner.status() == StatusCode::PAYLOAD_TOO_LARGE,
+        },
+        // `BytesRejection` 也是 `#[non_exhaustive]`：兜底看状态码
+        _ => e.status() == StatusCode::PAYLOAD_TOO_LARGE,
+    };
+    if too_large {
+        ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("请求体过大（不能超过 {}MB）", JSON_BODY_MAX / 1024 / 1024),
+        )
+    } else {
+        ApiError::bad_request("请求体格式错误")
     }
 }
 
@@ -121,13 +158,21 @@ pub fn i64_array_field(body: &Value, key: &str) -> Vec<i64> {
 }
 
 /// 写一条操作日志
+///
+/// **这是审计日志**：写失败必须留下痕迹，否则等于审计链断了一节
+/// （"操作发生了，但事后查不到记录"）。所以失败一律记 `error!`。
+///
+/// 但**不能**把错误向上传播 —— 审计写不进去（比如磁盘满、SQLite 被锁）
+/// 不该把用户的业务操作一起搞失败：宁可少一条审计记录，也不能让"改个密码"
+/// 直接报错。取舍就是：**不静默，但不阻断**。
 pub fn log(state: &SharedState, actor: &str, action: &str, target: &str, detail: &str) {
     let actor = actor.to_string();
     let action = action.to_string();
     let target = target.to_string();
     let detail = detail.to_string();
-    // 日志失败不该阻断主流程
-    let _ = state.store.mutate(move |db| {
+    // 日志失败不阻断主流程（取舍见上面的注释），但**必须记下来**，
+    // 不能像以前那样 `let _ =` 静默吞掉。
+    if let Err(e) = state.store.mutate(move |db| {
         let id = db.next_id("audit_log");
         db.audit_log.push(memo_core::model::AuditLog {
             id,
@@ -152,7 +197,9 @@ pub fn log(state: &SharedState, actor: &str, action: &str, target: &str, detail:
                 None => true, // 解析不了的保留，别误删
             }
         });
-    });
+    }) {
+        tracing::error!("[audit] 写操作日志失败：{e}");
+    }
 }
 
 /// 当前全局游标
@@ -356,6 +403,16 @@ pub async fn hash_pwd_blocking(pwd: String) -> ApiResult<String> {
         .map_err(|_| ApiError::internal("密码散列失败"))
 }
 
+/// 在阻塞线程池里按指定 cost 跑 bcrypt（渐进重哈希用）
+///
+/// cost 12 单次约 200-400ms，比默认的 cost 10 更慢，同样不能占住 async worker。
+pub async fn hash_pwd_with_cost_blocking(pwd: String, cost: u32) -> ApiResult<String> {
+    tokio::task::spawn_blocking(move || memo_core::auth::hash_pwd_with_cost(&pwd, cost))
+        .await
+        .map_err(|_| ApiError::internal("密码散列失败"))?
+        .map_err(|_| ApiError::internal("密码散列失败"))
+}
+
 /// 在阻塞线程池里校验密码；线程池异常按"不通过"处理（fail-closed）
 pub async fn verify_pwd_blocking(pwd: String, hash: String) -> bool {
     tokio::task::spawn_blocking(move || memo_core::auth::verify_pwd(&pwd, &hash))
@@ -368,8 +425,65 @@ pub async fn verify_pwd_dummy_blocking(pwd: String) {
     let _ = tokio::task::spawn_blocking(move || memo_core::auth::verify_pwd_dummy(&pwd)).await;
 }
 
+/// 未知账号专用：**目标 cost** 的等价耗时 bcrypt。
+///
+/// 与 `verify_pwd_dummy_blocking` 配对使用：渐进重哈希期间登录路径固定做两次
+/// bcrypt（一次旧 cost、一次新 cost），三条分支耗时才对齐，详见
+/// `memo_core::auth::verify_pwd_dummy_next` 的说明表。
+pub async fn verify_pwd_dummy_next_blocking(pwd: String) {
+    let _ = tokio::task::spawn_blocking(move || memo_core::auth::verify_pwd_dummy_next(&pwd)).await;
+}
+
 /// 日期是否早于今天（过期判断用）
 pub fn is_past(date: &str) -> bool {
     let today = memo_core::time::today_ymd();
     date < today.as_str()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+
+    /// 造一个带全局 body 上限（12MB）的请求
+    fn request_with_limit(body: Vec<u8>) -> Request<Body> {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/login")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("构造请求");
+        // 模拟 `lib.rs` 里套在全局路由上的 `DefaultBodyLimit::max(12MB)`
+        axum::extract::DefaultBodyLimit::max(JSON_BODY_MAX).apply(&mut req);
+        req
+    }
+
+    /// 请求体超过上限 → 必须回 **413**（与上传路由口径一致），不能降级成 400
+    #[tokio::test]
+    async fn json_body_over_limit_returns_413() {
+        let req = request_with_limit(vec![b'x'; JSON_BODY_MAX + 1]);
+        // `JsonBody` 没实现 Debug，所以不能用 `expect_err`，这里手动拆。
+        let err = match JsonBody::<Value>::from_request(req, &()).await {
+            Ok(_) => panic!("超限的 body 不应该被解析成功"),
+            Err(e) => e,
+        };
+        assert_eq!(err.status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(
+            err.message.contains("过大"),
+            "错误文案应说明是超限：{}",
+            err.message
+        );
+    }
+
+    /// 没超限 → 正常解析（确认上面的 413 不是被别的分支误伤）
+    #[tokio::test]
+    async fn json_body_within_limit_is_parsed() {
+        let payload = json!({ "username": "stu01", "password": "test1234" });
+        let req = request_with_limit(serde_json::to_vec(&payload).expect("序列化请求体"));
+        let parsed = JsonBody::<Value>::from_request(req, &())
+            .await
+            .expect("未超限的 body 应该能解析");
+        assert_eq!(parsed.0["username"], json!("stu01"));
+        assert_eq!(parsed.0["password"], json!("test1234"));
+    }
 }

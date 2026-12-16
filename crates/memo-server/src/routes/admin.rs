@@ -1193,10 +1193,18 @@ fn collect_dm_reports(state: &SharedState, db: &Db) -> Vec<Value> {
             "toName": name_of(m.to),
             "anonymous": m.anonymous,
             "text": text,
+            "reportHandled": report_handled(m),
             "context": context,
         }));
     }
     reports
+}
+
+fn report_handled(m: &memo_core::model::Message) -> bool {
+    m.extra
+        .get("reportHandled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// 读消息正文。加密模式下解密；解不开返回 `None`（调用方跳过这一条）。
@@ -1479,6 +1487,23 @@ fn tail_file(path: &std::path::Path, max_lines: usize) -> std::io::Result<Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dm_report_response_exposes_handled_state() {
+        let pending: memo_core::model::Message = serde_json::from_value(json!({
+            "id": 7,
+            "created_at": "",
+        }))
+        .unwrap();
+        let handled: memo_core::model::Message = serde_json::from_value(json!({
+            "id": 8,
+            "created_at": "",
+            "reportHandled": true,
+        }))
+        .unwrap();
+        assert!(!report_handled(&pending));
+        assert!(report_handled(&handled));
+    }
 
     #[test]
     fn syslog_paths_are_config_driven_and_use_generic_examples() {

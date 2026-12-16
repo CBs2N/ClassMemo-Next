@@ -776,8 +776,7 @@ const AVATAR_MAX: usize = 2 * 1024 * 1024;
 /// `POST /api/me/avatar` —— 上传/更新头像
 ///
 /// 压缩在前端做（canvas 缩到最长边 512、逐步降质量直到 ≤1MB），
-/// 后端只做类型与大小的兜底校验。文件名固定为 `{用户id}.{ext}`，
-/// 数据库里只存版本时间戳，URL 靠 `?v=` 破缓存。
+/// 新头像使用独立版本文件，提交数据库后才移除旧图；兼容原有固定文件名。
 pub async fn upload_avatar(
     State(state): State<SharedState>,
     RequireUser(user): RequireUser,
@@ -809,7 +808,7 @@ pub async fn upload_avatar(
         }
         let filename = field.file_name().unwrap_or("avatar.jpg").to_string();
         // 边收边量：超过上限立刻中断并返回 413
-        let data = crate::routes::misc::read_field_limited(field, AVATAR_MAX, "头像不能超过 1MB")
+        let data = crate::routes::misc::read_field_limited(field, AVATAR_MAX, "头像不能超过 2MB")
             .await?;
         file = Some((filename, data));
     }
@@ -836,36 +835,40 @@ pub async fn upload_avatar(
             format!("保存头像失败：{e}"),
         ));
     }
-    // 一个用户只留一份头像，先清掉其它扩展名的旧文件
-    for (old_ext, _) in AVATAR_TYPES {
-        let _ = std::fs::remove_file(dir.join(format!("{}.{}", user.id, old_ext)));
-    }
-    if let Err(e) = std::fs::write(dir.join(format!("{}.{}", user.id, ext)), &data) {
-        return Err(ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("保存头像失败：{e}"),
-        ));
-    }
-
-    // 版本号用毫秒时间戳：前端 URL 里的 ?v= 就是它，换了头像立刻能看到新图
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis().to_string())
-        .unwrap_or_else(|_| "1".into());
     let uid = user.id;
-    mutate_db(&state, |db| {
-        if let Some(u) = db.users.iter_mut().find(|u| u.id == uid) {
-            u.avatar = Some(stamp.clone());
+    let stamp = format!("{:032x}.{ext}", rand::random::<u128>());
+    let file = format!("{uid}.{stamp}");
+    crate::routes::misc::write_upload(&dir, &file, &data)?;
+    let saved = try_mutate_db(&state, |db| {
+        let u = db.users.iter_mut().find(|u| u.id == uid)
+            .ok_or_else(|| ApiError::bad_request("该用户已不存在"))?;
+        let old = u.avatar.replace(stamp);
+        Ok((old, pub_user_json(u)))
+    }).and_then(|result| result);
+    let (old, updated) = match saved {
+        Ok(value) => value,
+        Err(e) => {
+            crate::routes::misc::remove_attachment_file_logged(&dir, &file);
+            return Err(e);
         }
-    })?;
+    };
+    for (previous, _) in avatar_files(uid, old.as_deref()) {
+        crate::routes::misc::remove_attachment_file_logged(&dir, &previous);
+    }
     log(&state, &user.username, "upload_avatar", "", "更新头像");
+    Ok(ok_with(json!({ "user": updated })).into_response())
+}
 
-    let updated = read_db(&state).users.iter().find(|u| u.id == uid).cloned();
-    Ok(Json(json!({
-        "ok": true,
-        "user": updated.map(|u| pub_user_json(&u)).unwrap_or(Value::Null),
-    }))
-    .into_response())
+fn avatar_files(id: i64, version: Option<&str>) -> Vec<(String, &'static str)> {
+    if let Some((token, ext)) = version.and_then(|v| v.split_once('.')) {
+        if token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if let Some((_, mime)) = AVATAR_TYPES.iter().find(|(e, _)| *e == ext) {
+                return vec![(format!("{id}.{token}.{ext}"), *mime)];
+            }
+        }
+        return vec![];
+    }
+    AVATAR_TYPES.iter().map(|(ext, mime)| (format!("{id}.{ext}"), *mime)).collect()
 }
 
 /// `GET /api/avatar/{id}` —— 读取头像（登录用户可访问）
@@ -875,13 +878,14 @@ pub async fn get_avatar(
     _me: RequireUser,
 ) -> ApiResult<Response> {
     let dir = state.config.upload_dir().join("avatars");
-    for (ext, mime) in AVATAR_TYPES {
-        if let Ok(bytes) = std::fs::read(dir.join(format!("{}.{}", id, ext))) {
-            // 文件名固定、内容靠 ?v= 区分版本，所以可以长缓存
+    let db = read_db(&state);
+    let user = db.users.iter().find(|u| u.id == id).ok_or_else(|| ApiError::not_found("用户不存在"))?;
+    for (file, mime) in avatar_files(id, user.avatar.as_deref()) {
+        if let Ok(bytes) = std::fs::read(dir.join(file)) {
             return Ok((
                 [
                     (header::CONTENT_TYPE, mime),
-                    (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                    (header::CACHE_CONTROL, "private, no-cache"),
                 ],
                 bytes,
             )
@@ -894,6 +898,14 @@ pub async fn get_avatar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avatar_versions_preserve_legacy_names() {
+        assert_eq!(avatar_files(7, Some("123"))[0].0, "7.jpg");
+        let version = format!("{:032x}.webp", 42);
+        assert_eq!(avatar_files(7, Some(&version)), vec![(format!("7.{version}"), "image/webp")]);
+        assert!(avatar_files(7, Some("x.png")).is_empty());
+    }
 
     #[test]
     fn birthday_format_is_checked() {

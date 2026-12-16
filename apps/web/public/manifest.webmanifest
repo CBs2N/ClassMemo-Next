@@ -1,0 +1,22 @@
+{
+  "name": "班级门户",
+  "short_name": "班级门户",
+  "description": "我的班级 · 班级门户",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#cbd6ef",
+  "theme_color": "#4f5dff",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -2,9 +2,9 @@
 
 [package]
 name = "classmemo-desktop"
-version = "3.6.30"
+version = "3.6.32"
 description = "班级平台桌面端（Tauri 2 + Vue + Rust）"
-authors = ["ClassMemo"]
+authors = ["CBs2N"]
 edition = "2021"
 rust-version = "1.77.2"
 # 这是独立的 workspace（不继承根 manifest），license 要自己声明，否则与根不一致

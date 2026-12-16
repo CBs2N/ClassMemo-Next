@@ -66,8 +66,9 @@ pub fn build_app(state: SharedState) -> Router {
         .layer(CompressionLayer::new())
         // JSON body 上限 12MB（与旧版 express.json({limit:'12mb'}) 对齐；
         // 附件上传路由各自用 DefaultBodyLimit::max(...) 覆盖成 100MB）
+        // 上限值集中定义在 routes::helpers::JSON_BODY_MAX，避免两处数字对不上。
         .layer(axum::extract::DefaultBodyLimit::max(
-            12 * 1024 * 1024,
+            crate::routes::helpers::JSON_BODY_MAX,
         ))
         // 安全响应头放在**最外层**：401/403/500 这些由内层中间件直接返回的响应
         // 也必须带上 nosniff / CSP / HSTS。以前它在最内层，错误响应全都没有头。

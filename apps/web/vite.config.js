@@ -39,9 +39,29 @@ function emitVersionJson() {
   }
 }
 
+/** 把 dist/sw.js 里的 __APP_VERSION__ 占位符换成真实版本号。
+ *  public/ 下的文件不经过 rollup，define 不作用到它，只能在构建产物上替换。 */
+/** @returns {import('vite').Plugin} */
+function injectSwVersion() {
+  return {
+    name: 'classmemo-inject-sw-version',
+    apply: 'build',
+    // 用 closeBundle 而不是 writeBundle：public 目录的拷贝在 writeBundle 阶段才落盘，
+    // closeBundle 保证 sw.js 已经在 dist 里。
+    closeBundle() {
+      const out = path.resolve(process.cwd(), 'dist')
+      const swPath = path.join(out, 'sw.js')
+      if (!fs.existsSync(swPath)) return
+      const src = fs.readFileSync(swPath, 'utf8')
+      if (!src.includes('__APP_VERSION__')) return
+      fs.writeFileSync(swPath, src.replace(/__APP_VERSION__/g, APP_VERSION))
+    },
+  }
+}
+
 // 开发时把 API 与 WebSocket 代理到本机 Rust 后端（默认 3000），保证 cookie 同源
 export default defineConfig({
-  plugins: [vue(), emitVersionJson()],
+  plugins: [vue(), emitVersionJson(), injectSwVersion()],
   // 版本号注入：src/version.js 只做包装，不在任何源码里写死
   define: { __APP_VERSION__: JSON.stringify(APP_VERSION) },
   server: {

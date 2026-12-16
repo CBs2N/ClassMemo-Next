@@ -2106,6 +2106,22 @@ pub(crate) fn remove_attachment_file_logged(upload_dir: &Path, file: &str) {
     }
 }
 
+/// 各上传入口共用：排他创建，写入或同步失败只清理本次创建的残片。
+pub(crate) fn write_upload(dir: &Path, file: &str, data: &[u8]) -> ApiResult<()> {
+    use std::io::Write;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(file))
+        .map_err(|_| ApiError::internal("文件保存失败"))?;
+    if output.write_all(data).and_then(|_| output.sync_all()).is_err() {
+        drop(output);
+        remove_attachment_file_logged(dir, file);
+        return Err(ApiError::internal("文件保存失败"));
+    }
+    Ok(())
+}
+
 /// 落盘 + 写库 + 广播
 fn save_attachment(
     state: &SharedState,
@@ -2122,7 +2138,7 @@ fn save_attachment(
     std::fs::create_dir_all(&upload_dir).map_err(|_| ApiError::internal("上传目录不可写"))?;
     let id = gen_attachment_id();
     let file = format!("{id}{ext}");
-    std::fs::write(upload_dir.join(&file), data).map_err(|_| ApiError::internal("文件保存失败"))?;
+    write_upload(&upload_dir, &file, data)?;
 
     let att = Attachment {
         id: id.clone(),

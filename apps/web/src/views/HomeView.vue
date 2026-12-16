@@ -13,7 +13,7 @@ import {
   invalidateMemoCache,
   todayLocal,
 } from './home/homeData'
-import { sortByLevel } from './home/notices'
+import { mergePopupNotices, sortByLevel } from './home/notices'
 import GreetingStrip from './home/GreetingStrip.vue'
 import CountdownStrip from './home/CountdownStrip.vue'
 import ProgressStrip from './home/ProgressStrip.vue'
@@ -133,15 +133,19 @@ function linkSafe(b) {
 const notices = ref([])
 const noticesLoaded = ref(false)
 const noticesFailed = ref(false)
+let noticeRequest = 0
 
 async function loadNotices() {
+  const request = ++noticeRequest
   try {
     const r = await api.get('/api/announcements')
+    if (request !== noticeRequest) return
     notices.value = sortByLevel(((r && r.announcements) || []).filter((a) => a.active))
     noticesLoaded.value = true
     noticesFailed.value = false
     popNewNotices() // 没读过的才弹，弹过就标记已读
   } catch {
+    if (request !== noticeRequest) return
     noticesFailed.value = true
     noticesLoaded.value = false
   }
@@ -152,10 +156,8 @@ const poppedIds = new Set() // 本次会话已经弹过的（标记已读的请�
 const popList = ref([])
 
 function popNewNotices() {
-  const unseen = notices.value.filter((a) => a.active && !a.seen && !poppedIds.has(a.id))
-  if (!unseen.length) return
-  unseen.forEach((a) => poppedIds.add(a.id))
-  popList.value = sortByLevel(popList.value.concat(unseen))
+  // 弹窗打开期间公告可能继续上传附件或被删除；用最新列表同步已弹项。
+  popList.value = mergePopupNotices(popList.value, notices.value, poppedIds)
 }
 
 function closePopup() {
@@ -206,6 +208,10 @@ function onKeydown(e) {
   else if (detailId.value != null) detailId.value = null
 }
 
+function closeLightbox(visible) {
+  if (!visible) lightbox.value = null
+}
+
 /* ================= 生命周期与实时消息 ================= */
 let offAnn = null
 let offLayout = null
@@ -246,6 +252,8 @@ function onVisible() {
   lastLocalDay = day
   invalidateHomeCache()
   refreshDataBlocks()
+  loadFestival()
+  loadNotices()
 }
 
 onMounted(() => {
@@ -355,13 +363,18 @@ onBeforeUnmount(() => {
     <NoticeDetailModal
       :model-value="detailId != null"
       :announcement="detailAnn"
-      :admin="auth.isAdmin"
+      :admin="auth.isSuper"
       @update:model-value="(v) => (detailId = v ? detailId : null)"
       @delete-att="deleteAttachment"
       @show-image="lightbox = $event"
     />
     <NoticePopup :model-value="popList.length > 0" :list="popList" @update:model-value="closePopup" />
-    <ImageLightbox v-model="lightbox" :src="lightbox ? lightbox.src : ''" :name="lightbox ? lightbox.name : ''" />
+    <ImageLightbox
+      :model-value="!!lightbox"
+      :src="lightbox ? lightbox.src : ''"
+      :name="lightbox ? lightbox.name : ''"
+      @update:model-value="closeLightbox"
+    />
   </div>
 </template>
 

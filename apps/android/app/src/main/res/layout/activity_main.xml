@@ -150,4 +150,24 @@
             android:textColor="@android:color/white"
             android:textSize="16sp" />
     </LinearLayout>
+
+    <!-- 【P2-9】修改服务器地址的入口。
+         放在最后是为了盖在离线页之上：连不上服务器时它依然可见可点。 -->
+    <Button
+        android:id="@+id/serverSettingsButton"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="10dp"
+        android:background="@drawable/bg_server_settings"
+        android:elevation="6dp"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp"
+        android:text="@string/server_settings"
+        android:textAllCaps="false"
+        android:textColor="@color/ink"
+        android:textSize="13sp"
+        android:visibility="gone" />
 </FrameLayout>

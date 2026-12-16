@@ -146,20 +146,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .att-box {
   margin-top: 14px;
 }
+
 .att-title {
   font-size: 13px;
   font-weight: 700;
   color: var(--text-dim);
   margin-bottom: 8px;
 }
+
 .att-list {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
 }
+
 .att-cell {
   position: relative;
 }
+
 .att-thumb {
   width: 110px;
   height: 110px;
@@ -169,6 +173,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   display: block;
   cursor: zoom-in;
 }
+
 .att-img-meta {
   font-size: 11.5px;
   line-height: 1.4;
@@ -176,9 +181,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   margin-top: 2px;
   word-break: break-all;
 }
+
 .dim {
   color: var(--text-dim);
 }
+
 .att-doc {
   display: flex;
   flex-direction: column;
@@ -191,13 +198,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   color: var(--text);
   text-decoration: none;
 }
+
 .att-doc:hover {
   border-color: var(--accent);
   text-decoration: none;
 }
+
 .att-doc-ico {
   font-size: 22px;
 }
+
 .att-doc-name {
   font-size: 12.5px;
   font-weight: 600;
@@ -205,10 +215,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .att-doc-meta {
   font-size: 11px;
   color: var(--text-dim);
 }
+
 .att-del,
 .att-exp {
   position: absolute;
@@ -224,41 +236,46 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   place-items: center;
   box-shadow: var(--shadow);
 }
+
 .att-del {
   top: -6px;
   right: -6px;
   background: var(--danger);
   font-size: 13px;
 }
+
 .att-exp {
   top: -6px;
   left: -6px;
   background: var(--accent);
   font-size: 11px;
 }
+
 .lightbox {
   position: fixed;
   inset: 0;
   z-index: 400;
-  background: rgba(0, 0, 0, 0.86);
+  background: rgb(0 0 0 / 86%);
   display: grid;
   place-items: center;
   cursor: zoom-out;
   padding: 24px;
 }
+
 .lightbox img {
   max-width: 100%;
   max-height: 88vh;
   border-radius: 8px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 10px 40px rgb(0 0 0 / 50%);
 }
+
 .lb-name {
   position: absolute;
   bottom: 18px;
   left: 0;
   right: 0;
   text-align: center;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgb(255 255 255 / 85%);
   font-size: 13px;
 }
 </style>

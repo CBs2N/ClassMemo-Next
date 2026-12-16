@@ -6,7 +6,7 @@ import { api } from '../../api/client'
 import { useUiStore } from '../../stores/ui'
 import { rtLines, memoTextLines } from '../../utils/richtext'
 import { subjectIcon } from './subjects'
-import { stripPreview, parseItems, flattenItem, hasText, textOfHtml, uploadWithProgress, copyText } from './richtext-utils'
+import { stripPreview, parseItems, flattenItem, hasText, uploadWithProgress, copyText } from './richtext-utils'
 import BaseModal from '../../components/BaseModal.vue'
 import AttachmentBox from './AttachmentBox.vue'
 
@@ -43,8 +43,10 @@ const fileEl = ref(null)
 const histOpen = ref(false)
 const histList = ref(null)
 const histErr = ref('')
-const lhContentEls = ref({})
-const lhDueEls = ref({})
+const lhContentEls = new Map()
+const dueDraft = ref({})
+let editRev = 0
+let savedContent = ''
 
 const lines = computed(() => rtLines(props.memo?.content || ''))
 const lhList = computed(() => props.longHws.filter((h) => h.subject === props.subject))
@@ -59,9 +61,12 @@ function itemKey(i) {
   return `${props.date}/${props.subject}/${i}`
 }
 function isItemDone(i) {
-  return !!props.doneStore.done[itemKey(i)]
+  return !!props.doneStore.done[itemKey(i)] || (!!props.doneStore.done[`${props.date}/${props.subject}`] && !props.doneStore.checkedItemIndexes(props.date, props.subject).length)
 }
 function toggleItem(i) {
+  if (props.doneStore.done[`${props.date}/${props.subject}`] && !props.doneStore.checkedItemIndexes(props.date, props.subject).length) {
+    lines.value.forEach((_, j) => { props.doneStore.done[itemKey(j)] = true })
+  }
   const key = itemKey(i)
   if (props.doneStore.done[key]) delete props.doneStore.done[key]
   else props.doneStore.done[key] = true
@@ -96,25 +101,25 @@ async function delLong(id) {
     ui.toast(e.message, 'err')
   }
 }
-function setLhEl(store, id, el) {
-  if (el) store.value[id] = el
-  else delete store.value[id]
+function setLhEl(id, el) {
+  if (el) lhContentEls.set(id, el)
+  else lhContentEls.delete(id)
 }
 /* 长作业编辑走 PATCH 原位更新，保留 id、创建信息和用户的完成状态。 */
 function collectLongHwEdits() {
   const out = []
   for (const hw of lhList.value) {
-    const el = lhContentEls.value[hw.id]
+    const el = lhContentEls.get(hw.id)
     if (!el) continue
-    const text = textOfHtml(el.innerHTML).replace(/\s+/g, ' ').trim().slice(0, 500)
-    const dueEl = lhDueEls.value[hw.id]
-    const due = dueEl ? dueEl.value : hw.due
-    if (!text) {
-      ui.toast('长作业内容不能为空，这条已跳过', 'err')
-      continue
-    }
-    if (text === hw.content && due === hw.due) continue // 没动过就别去折腾接口
-    out.push({ id: hw.id, subject: hw.subject, content: text, due })
+    const text = (el.innerHTML.includes('<') ? el.innerText ?? el.textContent : el.textContent).trim()
+    const due = dueDraft.value[hw.id] ?? hw.due
+    if (!text) throw new Error('长作业内容不能为空')
+    if (Array.from(text).length > 500) throw new Error('长作业内容不能超过 500 字')
+    if (!due || due < props.todayDate) throw new Error('请选择今天或以后的截止日期')
+    const changes = {}
+    if (text !== hw.content) changes.content = text
+    if (due !== hw.due) changes.due = due
+    if (Object.keys(changes).length) out.push({ id: hw.id, changes })
   }
   return out
 }
@@ -147,6 +152,9 @@ function enterEdit() {
   editing.value = true
   histOpen.value = false
   const parsed = parseItems(props.memo?.content || '')
+  editRev = props.memo?.rev ?? 0
+  savedContent = parsed.map((h) => `<div>${flattenItem(h).trim()}</div>`).join('')
+  dueDraft.value = {}
   items.value = (parsed.length ? parsed : ['']).map((html) => ({ id: ++itemSeq, html }))
   itemEls.value = []
   nextTick(() => {
@@ -233,19 +241,33 @@ async function save() {
   const version = operationVersion
   const { date, subject } = props
   // 一项一行（<div>），与统计的「行数=条数」完全对应
-  const content = collectItems().map((h) => `<div>${h}</div>`).join('')
-  const lhwEdits = collectLongHwEdits() // 得在关弹窗之前读，关了就没有输入框了
+  let written = false
   try {
-    await api.post('/api/memo', { date, subject, content }, { signal })
-    if (signal.aborted || !isCurrentOperation(version, date, subject)) return
+    const content = collectItems().map((h) => `<div>${h}</div>`).join('')
+    const lhwEdits = collectLongHwEdits()
+    if (content !== savedContent) {
+      const result = await api.post('/api/memo', { date, subject, content, rev: editRev }, { signal })
+      if (signal.aborted || !isCurrentOperation(version, date, subject)) return
+      editRev = result.rev
+      savedContent = content
+      written = true
+      histOpen.value = false
+    }
     for (const e of lhwEdits) {
-      await api.patch(`/api/long-homeworks/${e.id}`, { subject: e.subject, content: e.content, due: e.due }, { signal })
+      await api.patch(`/api/long-homeworks/${e.id}`, e.changes, { signal })
+      written = true
       if (signal.aborted || !isCurrentOperation(version, date, subject)) return
     }
     ui.toast(lhwEdits.length ? `保存成功 ✓（含 ${lhwEdits.length} 条长作业）` : '保存成功 ✓', 'ok')
     emit('saved', subject)
   } catch (e) {
-    if (!signal.aborted && isCurrentOperation(version, date, subject)) ui.toast(e.message, 'err')
+    if (!signal.aborted && isCurrentOperation(version, date, subject)) {
+      ui.toast(written ? `部分内容已保存，长作业保存失败：${e.message}` : e.message, 'err')
+      if (written) {
+        emit('long-changed')
+        await props.reload().catch((err) => ui.toast(err.message, 'err'))
+      }
+    }
   } finally {
     if (saveController === controller) {
       saveController = null
@@ -402,7 +424,7 @@ async function restore(i) {
   const controller = new AbortController()
   saveController = controller
   try {
-    await api.post('/api/memo-history/restore', { date, subject, index: i }, { signal: controller.signal })
+    await api.post('/api/memo-history/restore', { date, subject, index: i, rev: editRev }, { signal: controller.signal })
     if (controller.signal.aborted || !isCurrentOperation(version, date, subject)) return
     ui.toast('已恢复 ✓', 'ok')
     histOpen.value = false
@@ -460,7 +482,7 @@ onBeforeUnmount(() => {
 <template>
   <BaseModal :model-value="true" :title="titleText" width="760px" @update:model-value="tryClose">
     <!-- 编辑工具栏（编辑模式显示） -->
-    <div v-if="editing" class="toolbar" :inert="uploading.active">
+    <div v-if="editing" class="toolbar" :inert="uploading.active || saving">
       <div class="group">
         <label>文字颜色</label>
         <div class="swatches">
@@ -535,7 +557,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 编辑态：一项一卡（刻意排在长作业之前：当天作业是「今天要做的事」） -->
-    <div v-else class="memo-items" :inert="uploading.active">
+    <div v-else class="memo-items" :inert="uploading.active || saving">
       <div v-for="(it, i) in items" :key="it.id" class="item-card">
         <span class="item-num">{{ i + 1 }}</span>
         <div
@@ -553,7 +575,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 本学科长作业 -->
-    <div v-if="lhList.length || isAdmin" class="lh-box" :inert="uploading.active">
+    <div v-if="lhList.length || isAdmin" class="lh-box" :inert="uploading.active || saving">
       <div class="lh-head">
         <span>📌 本学科长作业</span>
         <button v-if="isAdmin" type="button" class="btn ghost sm" :disabled="saving || uploading.active" @click="emit('open-long-panel', subject)">＋长作业</button>
@@ -565,15 +587,15 @@ onBeforeUnmount(() => {
               <div
                 class="item-content lh-edit"
                 contenteditable="true"
-                :ref="(el) => setLhEl(lhContentEls, hw.id, el)"
+                :ref="(el) => setLhEl(hw.id, el)"
                 v-text="hw.content"
               ></div>
               <div class="lh-meta">
                 📌 长作业 · 截止
-                <input :ref="(el) => setLhEl(lhDueEls, hw.id, el)" type="date" class="lh-due" :value="hw.due" />
+                <input type="date" class="lh-due" :min="todayDate" :value="dueDraft[hw.id] ?? hw.due" @input="dueDraft[hw.id] = $event.target.value" />
                 ·
-                <span :class="{ urgent: remainDays(hw.due) === 0 }">
-                  {{ remainDays(hw.due) === 0 ? '今天截止' : `剩 ${remainDays(hw.due)} 天` }}
+                <span v-if="dueDraft[hw.id] !== ''" :class="{ urgent: remainDays(dueDraft[hw.id] ?? hw.due) === 0 }">
+                  {{ remainDays(dueDraft[hw.id] ?? hw.due) === 0 ? '今天截止' : `剩 ${remainDays(dueDraft[hw.id] ?? hw.due)} 天` }}
                 </span>
               </div>
             </template>
@@ -673,24 +695,29 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   background: var(--hover);
 }
+
 .group {
   display: flex;
   align-items: center;
   gap: 6px;
 }
+
 .group label {
   font-size: 12px;
   color: var(--text-dim);
 }
+
 .tool-divider {
   width: 1px;
   height: 22px;
   background: var(--line);
 }
+
 .swatches {
   display: flex;
   gap: 4px;
 }
+
 .swatch {
   width: 18px;
   height: 18px;
@@ -699,9 +726,11 @@ onBeforeUnmount(() => {
   cursor: pointer;
   padding: 0;
 }
+
 .swatch:hover {
   transform: scale(1.15);
 }
+
 .group input[type='color'] {
   width: 30px;
   height: 24px;
@@ -717,6 +746,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
 }
+
 .view-item {
   display: flex;
   align-items: flex-start;
@@ -727,25 +757,32 @@ onBeforeUnmount(() => {
   background: var(--panel);
   transition: border-color 0.15s ease, background 0.15s ease;
 }
+
 .view-item.is-done {
   border-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 8%, var(--panel));
 }
-.view-item.is-done .view-text {
-  text-decoration: line-through;
-  color: var(--text-dim);
-}
+
+
+
 .view-text {
   flex: 1;
   min-width: 0;
   line-height: 1.7;
   word-break: break-word;
 }
+
+.view-item.is-done .view-text {
+  text-decoration: line-through;
+  color: var(--text-dim);
+}
+
 .view-check {
   flex-shrink: 0;
   width: 24px;
   height: 24px;
   border-radius: 50%;
+
   /* 未选中也必须清晰可见：深灰描边 + 实底，避免白底弹窗上隐形 */
   border: 2px solid color-mix(in srgb, var(--text) 32%, transparent);
   background: var(--panel-solid);
@@ -758,13 +795,16 @@ onBeforeUnmount(() => {
   padding: 0;
   transition: all 0.15s ease;
 }
+
 .view-check:hover {
   border-color: var(--ok);
 }
+
 .view-check.checked {
   background: var(--ok);
   border-color: var(--ok);
 }
+
 .empty-text {
   padding: 26px 0;
   text-align: center;
@@ -778,6 +818,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
 }
+
 .item-card {
   display: flex;
   align-items: flex-start;
@@ -787,10 +828,12 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   background: var(--panel);
 }
+
 .item-card:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
+
 .item-num {
   min-width: 20px;
   text-align: right;
@@ -799,6 +842,7 @@ onBeforeUnmount(() => {
   font-weight: 700;
   line-height: 1.8;
 }
+
 .item-content {
   flex: 1;
   min-width: 0;
@@ -807,6 +851,7 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   word-break: break-word;
 }
+
 .item-del {
   border: none;
   background: transparent;
@@ -817,9 +862,11 @@ onBeforeUnmount(() => {
   padding: 2px 4px;
   border-radius: 6px;
 }
+
 .item-del:hover {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
+
 .item-count {
   font-size: 12.5px;
   color: var(--text-dim);
@@ -830,6 +877,7 @@ onBeforeUnmount(() => {
 .lh-box {
   margin-top: 14px;
 }
+
 .lh-head {
   display: flex;
   align-items: center;
@@ -839,52 +887,65 @@ onBeforeUnmount(() => {
   font-weight: 700;
   color: var(--text-dim);
 }
+
 .lh-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+
 .lh-item {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
+
   /* 未完成：浅橙底块，与卡片/首页的长作业一致 */
   border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--warn) 10%, var(--panel-solid));
 }
+
 .lh-item.is-done {
   /* 完成态与当天作业统一：绿底 + 绿框 + 划线 */
   border-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 10%, var(--panel-solid));
 }
-.lh-item.is-done .lh-text {
-  text-decoration: line-through;
-  color: var(--text-dim);
-}
+
+
+
 .lh-main {
   flex: 1;
   min-width: 0;
 }
+
 .lh-text {
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.7;
 }
+
+.lh-item.is-done .lh-text {
+  text-decoration: line-through;
+  color: var(--text-dim);
+}
+
 .lh-edit {
   font-size: 14.5px;
   min-height: 22px;
 }
+
 .lh-meta {
   font-size: 12px;
   color: var(--text-dim);
   margin-top: 4px;
 }
+
 .lh-meta .urgent {
   color: var(--danger);
   font-weight: 700;
 }
+
 .lh-due {
   font-size: 12px;
   padding: 1px 4px;
@@ -893,6 +954,7 @@ onBeforeUnmount(() => {
   background: var(--input-bg);
   color: var(--text);
 }
+
 .lh-check {
   align-self: center;
 }
@@ -903,6 +965,7 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
+
 .hist-head {
   display: flex;
   align-items: center;
@@ -910,10 +973,12 @@ onBeforeUnmount(() => {
   margin-bottom: 8px;
   font-size: 14px;
 }
+
 .hist-list {
   max-height: 240px;
   overflow: auto;
 }
+
 .hist-item {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -921,11 +986,13 @@ onBeforeUnmount(() => {
   margin-bottom: 8px;
   background: var(--panel);
 }
+
 .hist-meta {
   font-size: 12px;
   color: var(--text-dim);
   margin-bottom: 6px;
 }
+
 .hist-preview {
   font-size: 13px;
   max-height: 70px;
@@ -933,11 +1000,13 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   margin-bottom: 8px;
 }
+
 .hist-muted {
   color: var(--text-dim);
   font-size: 13px;
   padding: 6px 0;
 }
+
 .hist-err {
   color: var(--danger);
   font-size: 13px;
@@ -952,6 +1021,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   width: 100%;
 }
+
 .foot .meta {
   font-size: 12px;
   color: var(--text-dim);
@@ -965,24 +1035,28 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   background: var(--hover);
 }
+
 .upload-progress-text {
   font-size: 12.5px;
   color: var(--text-dim);
   margin-bottom: 6px;
   word-break: break-all;
 }
+
 .upload-progress-bar {
   height: 8px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--text) 12%, transparent);
   overflow: hidden;
 }
+
 .upload-progress-fill {
   height: 100%;
   border-radius: 4px;
   background: var(--accent);
   transition: width 0.15s ease;
 }
+
 .upload-progress-total {
   margin-top: 6px;
   font-size: 12px;

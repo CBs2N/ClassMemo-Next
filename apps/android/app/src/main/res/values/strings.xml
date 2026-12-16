@@ -16,4 +16,9 @@
     <string name="server_setup_input_hint">https://school.example.com</string>
     <string name="server_setup_save">保存并进入平台</string>
     <string name="server_setup_invalid">请输入有效的服务器地址</string>
+    <string name="server_settings">服务器</string>
+    <string name="server_settings_title">修改服务器地址</string>
+    <string name="server_settings_message">填写学校提供的服务器地址（https://…）。保存后立即切换到新站点，登录状态会保留。</string>
+    <string name="server_settings_save">保存</string>
+    <string name="server_settings_cancel">取消</string>
 </resources>

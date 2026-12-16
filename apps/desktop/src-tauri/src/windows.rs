@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
-use crate::config::{self, Config};
+use crate::config::Config;
 use crate::logging;
 use crate::server;
 use crate::state::{AppState, HomeUrl};
@@ -291,8 +291,8 @@ pub fn float_visible(app: &AppHandle) -> bool {
 }
 
 pub fn save_config(app: &AppHandle) -> Result<(), String> {
-    let snapshot = app.state::<AppState>().config_snapshot()?;
-    config::save(app, &snapshot)
+    app.state::<AppState>().save_change(app, |_| {})?;
+    Ok(())
 }
 
 pub fn quit(app: &AppHandle) {
@@ -369,15 +369,18 @@ pub fn create_float_window(app: &AppHandle, cfg: &Config) -> Result<(), String> 
         _ => {}
     });
 
-    // 全部用物理像素计算；有记忆位置时恢复，并钳制到「浮窗所在显示器的工作区」
-    // （排除任务栏）内 —— 多显示器 / 不同分辨率 / 不同缩放都用同一套逻辑。
-    let area = float_work_area(&win).or_else(|| {
-        app.primary_monitor().ok().flatten().map(|m| {
-            let o = m.position();
-            let s = m.size();
-            (o.x, o.y, s.width as i32, s.height as i32)
-        })
-    });
+    // 新建窗口默认在主屏；恢复时应按上次保存的位置选屏，并按目标屏缩放换算尺寸。
+    let saved = cfg.float_x.zip(cfg.float_y);
+    let area = saved
+        .and_then(|(x, y)| float_work_area_at(&win, x, y))
+        .or_else(|| float_work_area(&win))
+        .or_else(|| {
+            app.primary_monitor().ok().flatten().map(|m| {
+                let o = m.position();
+                let s = m.size();
+                (o.x, o.y, s.width as i32, s.height as i32)
+            })
+        });
     if let Some((ax, ay, aw, ah)) = area {
         let scale = win.scale_factor().unwrap_or(1.0);
         let ws = win.outer_size().unwrap_or(tauri::PhysicalSize::new(
@@ -386,12 +389,15 @@ pub fn create_float_window(app: &AppHandle, cfg: &Config) -> Result<(), String> 
         ));
         let margin = (FLOAT_MARGIN * scale) as i32;
         let max_x = (ax + aw - ws.width as i32).max(ax);
-        let max_y = (ay + ah - ws.height as i32).max(ay);
-        let (x, y) = match (cfg.float_x, cfg.float_y) {
-            (Some(x), Some(y)) => (x, y),
-            _ => (max_x - margin, ay + margin),
-        };
-        let position = tauri::PhysicalPosition::new(x.clamp(ax, max_x), y.clamp(ay, max_y));
+        let (x, y) = saved.unwrap_or((max_x - margin, ay + margin));
+        let target_scale = saved
+            .and_then(|(x, y)| win.monitor_from_point(x as f64, y as f64).ok().flatten())
+            .map(|m| m.scale_factor())
+            .unwrap_or(scale);
+        let position = tauri::PhysicalPosition::new(
+            restore_axis(x, ax, aw, ws.width, scale, target_scale),
+            restore_axis(y, ay, ah, ws.height, scale, target_scale),
+        );
         if let Err(e) = win.set_position(position) {
             logging::debug_log(app, &format!("set float position failed: {e}"));
         }
@@ -453,12 +459,7 @@ pub fn set_float_mode(
     } else {
         "detailed"
     };
-    let snapshot = {
-        let mut cfg = state.lock_config()?;
-        cfg.float_mode = mode.to_string();
-        cfg.clone()
-    };
-    config::save(app, &snapshot)?;
+    state.save_change(app, |cfg| cfg.float_mode = mode.to_string())?;
     if w > 0.0 && h > 0.0 {
         resize_float(app, w, h)?;
     }
@@ -518,8 +519,11 @@ fn float_work_area_at(_win: &WebviewWindow, _x: i32, _y: i32) -> Option<(i32, i3
     None
 }
 
+fn restore_axis(value: i32, start: i32, size: i32, pixels: u32, from: f64, to: f64) -> i32 {
+    clamp_to_work_area(value, start, size, (pixels as f64 / from * to).round() as i32)
+}
+
 /// 把窗口起点钳制到工作区；窗口比工作区还大时停在工作区起点。
-#[cfg(test)]
 fn clamp_to_work_area(value: i32, area_start: i32, area_size: i32, window_size: i32) -> i32 {
     let max = area_start
         .saturating_add(area_size)
@@ -588,12 +592,7 @@ pub fn set_float_position(app: &AppHandle, x: f64, y: f64) -> Result<(), String>
 }
 
 pub fn set_float_topmost(app: &AppHandle, state: &AppState, enabled: bool) -> Result<(), String> {
-    let snapshot = {
-        let mut cfg = state.lock_config()?;
-        cfg.float_topmost = enabled;
-        cfg.clone()
-    };
-    config::save(app, &snapshot)?;
+    state.save_change(app, |cfg| cfg.float_topmost = enabled)?;
     if let Some(w) = app.get_webview_window(FLOAT) {
         w.set_always_on_top(enabled).map_err(|e| e.to_string())?;
     }
@@ -605,12 +604,7 @@ pub fn set_hide_in_fullscreen(
     state: &AppState,
     enabled: bool,
 ) -> Result<(), String> {
-    let snapshot = {
-        let mut cfg = state.lock_config()?;
-        cfg.hide_in_fullscreen = enabled;
-        cfg.clone()
-    };
-    config::save(app, &snapshot)?;
+    state.save_change(app, |cfg| cfg.hide_in_fullscreen = enabled)?;
     // 立即生效：全屏中只藏任务栏条目，浮窗本身保持可见
     if let Some(w) = app.get_webview_window(FLOAT) {
         let hide = enabled && foreground_is_fullscreen();
@@ -649,7 +643,14 @@ pub fn resize_float(app: &AppHandle, w: f64, h: f64) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_to_visible_area, clamp_to_work_area, logical_to_physical, size_of};
+    use super::{clamp_to_visible_area, clamp_to_work_area, logical_to_physical, restore_axis, size_of};
+
+    #[test]
+    fn restore_uses_target_dpi_without_scaling_saved_coordinates() {
+        assert_eq!(restore_axis(-1500, -1920, 1920, 256, 1.0, 1.5), -1500);
+        assert_eq!(restore_axis(-280, -1920, 1920, 256, 1.0, 1.5), -384);
+        assert_eq!(restore_axis(1800, 0, 1920, 384, 1.5, 1.0), 1664);
+    }
 
     #[test]
     fn logical_positions_preserve_negative_monitors_and_reject_invalid_values() {

@@ -1,7 +1,11 @@
 // 离线能力：静态资源 cache-first，页面 HTML network-first（断网回退缓存）。
 // /api/ 与 /downloads/ 一律走网络、不缓存：接口数据与下载包不能离线陈旧。
 // 改缓存策略或要强制刷新离线内容时，把 VERSION 往上加一位即可。
-const VERSION = 'v1'
+// 版本号：构建期由 vite.config.js 注入 version.json 里的真实版本号
+//（public/ 下的文件是原样拷贝的，define 不作用到它，只能在构建产物上做替换）。
+// 换版本 = 换缓存名，activate 时 dropOldCaches 会把上一版带 hash 的静态资源缓存清掉，
+// 不会像写死 'v1' 那样越攒越多。
+const VERSION = '__APP_VERSION__'
 const CACHE_PREFIX = 'classmemo-'
 const STATIC_CACHE = `${CACHE_PREFIX}static-${VERSION}`
 const HTML_CACHE = `${CACHE_PREFIX}html-${VERSION}`

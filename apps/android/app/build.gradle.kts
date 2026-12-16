@@ -20,6 +20,29 @@ val releaseKeystore = File(configuredKeystore).let {
     if (it.isAbsolute) it else rootProject.file(configuredKeystore)
 }
 
+/**
+ * 把值转义成 Java 字符串字面量的内容（不含两侧引号）。
+ *
+ * 除了反斜杠和双引号，还必须处理换行、回车、制表符以及其它控制字符，
+ * 否则生成的 BuildConfig.java 会出现裸换行等非法字符，构建直接失败。
+ */
+fun javaStringLiteralBody(value: String): String = buildString {
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch < ' ' || ch == '\u007f') {
+                append("\\u%04x".format(ch.code))
+            } else {
+                append(ch)
+            }
+        }
+    }
+}
+
 android {
     namespace = "com.cbs2n.classmemo.android"
     compileSdk = 35
@@ -29,8 +52,8 @@ android {
         applicationId = "com.cbs2n.classmemo.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "3.6.30"
+        versionCode = 22
+        versionName = "3.6.32"
 
         // 服务器地址默认值：**只在「站内分发版」构建时注入**（-Pclassmemo.defaultBase=...），
         // 公开版恒为空串 —— 公开仓库与公开 APK 里都不出现真实地址。
@@ -40,7 +63,10 @@ android {
         val defaultBase = (project.findProperty("classmemo.defaultBase") as String?)
             ?: System.getenv("CLASSMEMO_DEFAULT_BASE")
             ?: ""
-        val defaultBaseEscaped = defaultBase.replace("\\", "\\\\").replace("\"", "\\\"")
+        // 【P3-10】注入的是 Java 字符串字面量：除了反斜杠和双引号，
+        // 换行/回车/制表符等控制字符也必须转义，
+        // 否则注入的地址含控制字符时生成的 BuildConfig.java 语法不合法、构建直接失败。
+        val defaultBaseEscaped = javaStringLiteralBody(defaultBase)
         buildConfigField("String", "APP_DEFAULT_BASE", "\"$defaultBaseEscaped\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

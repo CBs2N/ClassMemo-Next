@@ -23,11 +23,13 @@ SENTINEL = '.classmemo-upload-export'
 
 EX_DIRS = {
     '.git', 'node_modules', 'target', '.workbuddy', 'memory', 'deploy',
-    '旧版归档_在线平台', '.codeartsdoer', '.resultverify', 'pictures', '.husky',
+    '旧版归档_在线平台', '.codeartsdoer', '.resultverify', 'pictures',
     'dist', 'dist-site', 'build', '.gradle', '.idea', 'keystore', 'digitalseven',
     '.arts', '.security',
 }
-EX_REL_DIRS = {'apps/server/data'}
+# 只排掉 husky 自己生成的内部目录，保留 .husky/pre-commit ——
+# 否则贡献者克隆公开仓库后没有 pre-commit 钩子。
+EX_REL_DIRS = {'apps/server/data', '.husky/_'}
 EX_FILES = {
     '.env', '.envrc', 'accounts.txt', 'store.json', 'classmemo.sqlite3',
     'keystore.properties', '.jwt-secret', '.jwt-refresh-secret', '.dm-key',
@@ -35,6 +37,11 @@ EX_FILES = {
     # 本机生成物与导出标记：带了绝对路径或本地痕迹，不能进公开仓库
     'generate_pages.mjs', '.classmemo-upload-export',
 }
+# 审阅 / 修复记录类文件：**只留在本地仓库**，不进公开仓库。
+# 里面写了线上服务器的真实 IP、真实班级名与运维目录布局，
+# 即便 IP 会被通用规则脱敏，班级名与目录结构也不会 —— 不适合公开。
+EX_NAME_PREFIXES = ('复审报告_', '修复记录_')
+
 EX_SUFFIX = (
     '.log', '.sqlite', '.sqlite3', '.db', '.key', '.pem', '.pat', '.bak',
     '.jks', '.keystore', '.p12', '.pfx', '.bundle', '.wal', '.shm',
@@ -89,6 +96,8 @@ def looks_like_mojibake_name(name):
 def skip(name, isdir):
     if isdir:
         return name in EX_DIRS
+    if name.startswith(EX_NAME_PREFIXES):
+        return True
     lower = name.lower()
     return (
         name in EX_FILES

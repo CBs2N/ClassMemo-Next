@@ -1,7 +1,7 @@
 {
-  "version": "3.6.30",
-  "date": "2026-12-14",
-  "installerUrl": "/downloads/ClassMemo-Setup-3.6.30.exe",
-  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.30-portable.zip",
-  "notes": "v3.6.30：安全加固、离线缓存、更新链收紧与备忘录交互修复。"
+  "version": "3.6.32",
+  "date": "2026-12-16",
+  "installerUrl": "/downloads/ClassMemo-Setup-3.6.32.exe",
+  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.32-portable.zip",
+  "notes": "修复图片上传与头像回显、作业同步、客户端设置和更新问题。"
 }
