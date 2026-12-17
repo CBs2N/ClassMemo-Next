@@ -4,6 +4,7 @@ import { onMounted, onBeforeUnmount } from 'vue'
 import SidebarNav from '../components/SidebarNav.vue'
 import TopBar from '../components/TopBar.vue'
 import ConfirmHost from '../components/ConfirmHost.vue'
+import WatchTabBar from '../components/WatchTabBar.vue'
 import { useUiStore } from '../stores/ui'
 import { useUnreadStore } from '../stores/unread'
 import { WEB_VERSION } from '../version'
@@ -66,6 +67,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <WatchTabBar />
     <ConfirmHost />
   </div>
 </template>

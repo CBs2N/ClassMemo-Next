@@ -2,7 +2,8 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover：手表等圆角/异形屏上让 env(safe-area-inset-*) 生效，底部快捷栏与页面内容避开圆角 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <!--
       兜底 CSP：静态托管 / 离线直出（拿不到服务端响应头）时同样生效。
       比服务端响应头更严：script-src 不带 'unsafe-inline'。

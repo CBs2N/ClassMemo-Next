@@ -7,6 +7,8 @@ import './styles/production.css'
 import './legacy/styles.js'
 import './styles/avatar.css'
 import './styles/perf.css'
+// 手表屏幕（≤359px）适配层：必须最后引入，覆盖上面的通用与 legacy 样式
+import './styles/watch.css'
 
 createApp(App).use(createPinia()).use(router).mount('#app')
 

@@ -4,7 +4,7 @@
 !include "MUI2.nsh"
 
 !define APPNAME "班级平台"
-!define APPVERSION "3.6.32"
+!define APPVERSION "3.6.33"
 !define APPEXE "ClassMemo.exe"
 !define REGAPP "Software\ClassMemo"
 !define REGUNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassMemo"

@@ -1,0 +1,1653 @@
+/* ==========================================================================
+   手表屏幕适配层（watch tier）
+   --------------------------------------------------------------------------
+   适用范围：viewport 宽度 ≤ 359px（智能手表浏览器/WebView：176–320px CSS 宽，
+   常见 198×242、227×227、320×320）。360px 起是主流手机最小宽度，不受本文件影响。
+
+   为什么几乎都带 !important：
+   - 页面样式大量来自 src/legacy/*.css 的编译产物（选择器带 [data-v-xxx]，权重 0,2,0）；
+   - 首页/备忘录/AI/后台等是懒加载路由，它们的 scoped 样式在运行时才注入，晚于本文件；
+   - 这是全站最后一道覆盖层，用 !important 才能与加载顺序无关地稳定生效。
+
+   结构：
+   0 变量 · 1 基础与通用组件 · 2 应用外壳 · 3 登录 · 4 首页 · 5 备忘录 · 6 AI
+   7 课表 · 8 天气 · 9 日历 · 10 值日 · 11 班费/收支/统计 · 12 投票/活动
+   13 消息 · 14 我的 · 15 下载/介绍/更新 · 16 后台 · 17 Dino
+   ========================================================================== */
+
+/* stylelint-disable no-descending-specificity -- 覆盖层按页面分组书写，所有声明均带 !important，层叠顺序不影响结果 */
+/* stylelint-disable media-feature-range-notation -- 手表上的旧 WebView（Chromium < 104）不认 range 语法，必须用 max-width */
+@media (max-width: 359px) {
+  /* ---------- 0. 变量 ---------- */
+  :root {
+    --watch-tab-h: 52px;
+    --watch-pad: 8px;
+    --watch-bottom: calc(var(--watch-tab-h) + 18px + env(safe-area-inset-bottom, 0px));
+    --radius: 12px;
+    --radius-sm: 8px;
+
+    /* 不透明表面色：手表上顶栏/底部快捷栏下面就是正文，半透明玻璃底会让文字叠在一起 */
+    --watch-surface: #fff;
+  }
+
+  :root[data-theme='glass'] {
+    --watch-surface: #f3f6ff;
+  }
+
+  :root[data-theme='frost'] {
+    --watch-surface: #fff;
+  }
+
+  :root[data-theme='flat'] {
+    --watch-surface: #fff;
+  }
+
+  :root[data-theme='paper'] {
+    --watch-surface: #fffdf8;
+  }
+
+  :root[data-theme='night'] {
+    --watch-surface: #181e29;
+  }
+
+  :root[data-theme='darknet'] {
+    --watch-surface: #04130c;
+  }
+
+  /* ---------- 1. 基础与通用组件 ---------- */
+  html {
+    text-size-adjust: 100%;
+  }
+
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    font-size: 13px !important;
+    line-height: 1.55 !important;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    word-break: break-word;
+  }
+
+  img,
+  video,
+  canvas {
+    max-width: 100%;
+  }
+
+  .card {
+    padding: 10px !important;
+    border-radius: 10px !important;
+  }
+
+  .card.pad-0 {
+    padding: 0 !important;
+  }
+
+  .btn {
+    min-height: 34px;
+    padding: 6px 10px !important;
+    gap: 4px !important;
+    font-size: 12.5px !important;
+  }
+
+  .btn.sm {
+    min-height: 30px;
+    padding: 4px 8px !important;
+    font-size: 12px !important;
+  }
+
+  .input,
+  .textarea,
+  .select {
+    min-height: 36px;
+    padding: 7px 9px !important;
+    font-size: 14px !important;
+  }
+
+  .textarea {
+    min-height: 64px !important;
+  }
+
+  .field > label {
+    font-size: 12px !important;
+  }
+
+  .grid2,
+  .grid3 {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .row {
+    gap: 8px !important;
+  }
+
+  .page-head {
+    gap: 8px !important;
+    margin-bottom: 10px !important;
+  }
+
+  .page-head h2 {
+    font-size: 15px !important;
+  }
+
+  .muted {
+    font-size: 12px !important;
+  }
+
+  .empty {
+    padding: 24px 10px !important;
+  }
+
+  .divider {
+    margin: 10px 0 !important;
+  }
+
+  .tag {
+    padding: 1px 7px !important;
+    font-size: 11px !important;
+  }
+
+  .table {
+    font-size: 12px !important;
+  }
+
+  .table th,
+  .table td {
+    padding: 6px 8px !important;
+  }
+
+  .table th {
+    font-size: 11px !important;
+  }
+
+  /* 管理/统计里的表格：给个最小宽在自身滚动容器里横滑，避免列被压成竖排单字 */
+  .table-wrap {
+    overflow-x: auto !important;
+  }
+
+  .table-wrap .table {
+    min-width: 520px !important;
+  }
+
+  /* ---------- 2. 应用外壳 ---------- */
+
+  /* 顶栏：44px 紧凑条，标题可省略，隐藏用户胶囊（头像/姓名在「我的」里） */
+  .topbar {
+    height: 44px !important;
+    gap: 4px !important;
+    padding: 0 6px !important;
+    background: var(--watch-surface) !important;
+  }
+
+  .topbar .title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 14px !important;
+  }
+
+  .topbar .icon-btn {
+    width: 32px !important;
+    height: 32px !important;
+  }
+
+  .topbar .user-chip {
+    display: none !important;
+  }
+
+  /* 主题面板：贴屏幕两侧的整宽浮层，避免 230px 固定宽在 198px 屏上溢出；
+     玻璃主题的 --panel-solid 是半透明的，这里用不透明表面色，否则底下的首页文字会透上来 */
+  .topbar .panel {
+    position: fixed !important;
+    top: 46px !important;
+    right: 6px !important;
+    left: 6px !important;
+    width: auto !important;
+    max-height: calc(100vh - 46px - var(--watch-tab-h) - 10px);
+    overflow-y: auto;
+    padding: 6px !important;
+    background: var(--watch-surface) !important;
+  }
+
+  .topbar .panel .opt {
+    padding: 6px !important;
+  }
+
+  .topbar .panel .swatch {
+    width: 24px !important;
+    height: 24px !important;
+  }
+
+  .topbar .panel .name {
+    font-size: 13px !important;
+  }
+
+  /* 侧边抽屉：不超过屏宽，菜单项加大点按高度 */
+  .sidebar {
+    width: min(82vw, 260px) !important;
+    gap: 4px !important;
+    padding: 10px 8px !important;
+  }
+
+  .brand {
+    padding: 4px 8px 8px !important;
+  }
+
+  .brand-text strong {
+    font-size: 14px !important;
+  }
+
+  .group-label {
+    padding: 8px 8px 2px !important;
+    font-size: 11px !important;
+  }
+
+  .nav-item {
+    min-height: 42px !important;
+    gap: 8px !important;
+    padding: 8px !important;
+    font-size: 14px !important;
+  }
+
+  .side-foot {
+    padding: 8px 8px 4px !important;
+    font-size: 12px !important;
+  }
+
+  /* 页面主体：四周 8px，底部让出底部快捷栏 + 安全区 */
+  .page {
+    padding: 8px var(--watch-pad) var(--watch-bottom) !important;
+  }
+
+  /* 轻提示：整宽，位置抬到快捷栏上方 */
+  .toasts {
+    right: 8px !important;
+    bottom: calc(var(--watch-tab-h) + 10px + env(safe-area-inset-bottom, 0px)) !important;
+    left: 8px !important;
+    align-items: stretch !important;
+  }
+
+  .toast {
+    max-width: none !important;
+    padding: 8px 10px !important;
+    font-size: 12.5px !important;
+  }
+
+  /* 弹窗：留 6px 边，内部留白收紧；宽度统一占满屏宽（内联 width: min(760px, 100vw - 32px) 要 !important 才盖得住） */
+  .mask {
+    padding: 6px !important;
+  }
+
+  .mask .box {
+    width: calc(100vw - 12px) !important;
+    max-width: 100% !important;
+    max-height: 92vh !important;
+    border-radius: 12px !important;
+
+    /* 玻璃主题面板是半透明的，弹窗正文会透出底下页面的字；小屏上直接换不透明底 */
+    background: var(--watch-surface) !important;
+  }
+
+  .mask .head {
+    gap: 8px !important;
+    padding: 9px 10px !important;
+  }
+
+  .mask .head h3 {
+    min-width: 0;
+    font-size: 14px !important;
+    overflow-wrap: anywhere;
+  }
+
+  .mask .body {
+    padding: 10px !important;
+  }
+
+  /* 弹窗页脚：单行。说明文字（发布时间/编辑人）可省略号截断，按钮不换行、不把正文区挤没 */
+  .mask .foot {
+    flex-wrap: nowrap !important;
+    align-items: center;
+    gap: 6px !important;
+    padding: 8px 10px !important;
+  }
+
+  .mask .foot > .dim,
+  .mask .foot > .meta {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 11px !important;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mask .foot > .btn {
+    flex: 0 0 auto;
+  }
+
+  /* 弹窗底部按钮收紧：按钮在 186px 内排成一行，否则页脚折行把正文区挤到只剩几十像素 */
+  .mask .foot .btn {
+    min-height: 32px;
+    padding: 5px 8px !important;
+    font-size: 12px !important;
+  }
+
+  /* 备忘录弹窗页脚是「说明文字 + 弹性占位 + 按钮」：说明在手表上省略（正文才是重点），
+     按钮按数量等分一行（查看态 2 枚、编辑态 3 枚） */
+  .mask .foot .foot {
+    display: grid !important;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 4px !important;
+    width: 100%;
+    padding: 0 !important;
+    align-items: center;
+  }
+
+  .mask .foot .foot > .meta,
+  .mask .foot .foot > .spacer {
+    display: none !important;
+  }
+
+  .mask .foot .foot > .btn {
+    min-width: 0;
+    padding: 5px 4px !important;
+    font-size: 11.5px !important;
+  }
+
+  /* 长串（URL、token、路径）在窄屏上强制折行 */
+  code {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+
+  /* ---------- 3. 登录 / 首次设置 ---------- */
+
+  /* 纵向居中在内容高于屏幕时会把顶部裁掉且滚不到，改成从顶部排 */
+  .login-wrap {
+    place-items: start center !important;
+    padding: 8px 6px 12px !important;
+  }
+
+  .login-card {
+    width: 100% !important;
+    min-width: 0 !important;
+    gap: 8px !important;
+    padding: 14px 12px !important;
+  }
+
+  .login-card .mark {
+    width: 40px !important;
+    height: 40px !important;
+    border-radius: 12px !important;
+    font-size: 18px !important;
+  }
+
+  .login-card h1 {
+    margin-top: 2px !important;
+    font-size: 15px !important;
+  }
+
+  .login-card .sub {
+    margin-bottom: 2px !important;
+    font-size: 11.5px !important;
+  }
+
+  .login-card label {
+    gap: 3px !important;
+    font-size: 12px !important;
+  }
+
+  .login-card label input,
+  .login-card label select {
+    width: 100%;
+    min-width: 0;
+    min-height: 38px;
+    padding: 8px 9px !important;
+    font-size: 15px !important;
+  }
+
+  .login-card .go {
+    min-height: 40px;
+    margin-top: 2px !important;
+    padding: 9px !important;
+    font-size: 14px !important;
+  }
+
+  /* ---------- 4. 首页 ---------- */
+  .home,
+  .home-blocks {
+    gap: 10px !important;
+  }
+
+  .festival-banner {
+    padding: 8px 12px !important;
+    font-size: 14px !important;
+    letter-spacing: 1px !important;
+  }
+
+  .hb-title {
+    margin-bottom: 6px !important;
+    padding-left: 7px !important;
+    border-left-width: 3px !important;
+    font-size: 14px !important;
+  }
+
+  .hb-text {
+    font-size: 13px !important;
+    line-height: 1.65 !important;
+  }
+
+  .hb-link {
+    gap: 8px !important;
+  }
+
+  .hb-link-ico {
+    font-size: 20px !important;
+  }
+
+  .hb-link-name {
+    font-size: 13.5px !important;
+  }
+
+  .hb-link-desc {
+    font-size: 11.5px !important;
+  }
+
+  .hb-strip {
+    gap: 6px 8px !important;
+  }
+
+  .greet-pill {
+    padding: 4px 10px !important;
+    font-size: 12.5px !important;
+  }
+
+  .cd-pill {
+    gap: 5px !important;
+    padding: 4px 9px !important;
+  }
+
+  .cd-label,
+  .cd-days {
+    font-size: 12px !important;
+  }
+
+  .term-line {
+    gap: 6px !important;
+    font-size: 12px !important;
+  }
+
+  .term-bar {
+    width: 60px !important;
+  }
+
+  .duty-chip {
+    padding: 4px 8px !important;
+    font-size: 12px !important;
+  }
+
+  .notice-empty {
+    padding: 14px 10px !important;
+    font-size: 12.5px !important;
+  }
+
+  .wx-card {
+    gap: 8px !important;
+    padding: 10px !important;
+  }
+
+  .wx-icon {
+    font-size: 26px !important;
+  }
+
+  .wx-temp {
+    font-size: 20px !important;
+  }
+
+  .wx-brief {
+    font-size: 12.5px !important;
+  }
+
+  .wx-next {
+    gap: 8px !important;
+    font-size: 11.5px !important;
+  }
+
+  .hw-sum {
+    font-size: 12px !important;
+  }
+
+  .hw-card,
+  .hw-card--wide {
+    flex-basis: 100% !important;
+    padding: 8px 10px !important;
+  }
+
+  .hw-card--cols2 .hw-items {
+    columns: 1 !important;
+  }
+
+  .hw-subj {
+    font-size: 13px !important;
+  }
+
+  .hw-item {
+    padding-left: 13px !important;
+    font-size: 12.5px !important;
+  }
+
+  .hw-long {
+    padding: 6px 7px !important;
+  }
+
+  .notice-list {
+    gap: 8px !important;
+  }
+
+  .notice-card {
+    padding: 10px !important;
+  }
+
+  .notice-title {
+    font-size: 13.5px !important;
+  }
+
+  .notice-content {
+    font-size: 12.5px !important;
+  }
+
+  .bd-box {
+    padding: 10px !important;
+  }
+
+  .bd-title {
+    margin-bottom: 6px !important;
+    padding-left: 7px !important;
+    border-left-width: 3px !important;
+    font-size: 14px !important;
+  }
+
+  .bd-who {
+    font-size: 13px !important;
+  }
+
+  .bd-wish {
+    font-size: 12.5px !important;
+  }
+
+  .bd-form .input {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+
+  .ann-content {
+    font-size: 13px !important;
+  }
+
+  .file-link {
+    width: 100% !important;
+  }
+
+  .pop-title {
+    font-size: 14px !important;
+  }
+
+  .pop-content {
+    font-size: 13px !important;
+  }
+
+  /* ---------- 5. 备忘录 ---------- */
+  .top-left,
+  .top-right {
+    gap: 6px !important;
+  }
+
+  .pill {
+    padding: 4px 10px !important;
+    font-size: 12px !important;
+  }
+
+  .date-input {
+    max-width: 100%;
+    font-size: 12.5px !important;
+  }
+
+  .date-hero {
+    gap: 8px !important;
+    margin: 4px 0 2px !important;
+  }
+
+  .date-big {
+    font-size: 20px !important;
+  }
+
+  .date-big .yesterday {
+    font-size: 12px !important;
+  }
+
+  .nav-btn {
+    width: 34px !important;
+    height: 34px !important;
+    font-size: 18px !important;
+  }
+
+  .memo-page .term-line {
+    margin: 2px 0 8px !important;
+  }
+
+  .ov-row {
+    gap: 6px !important;
+    margin-bottom: 8px !important;
+  }
+
+  .override-tip {
+    padding: 4px 10px !important;
+    font-size: 11.5px !important;
+  }
+
+  .sync-tip {
+    margin-bottom: 10px !important;
+    padding: 7px 10px !important;
+    font-size: 12px !important;
+  }
+
+  .memo-grid {
+    gap: 8px !important;
+  }
+
+  .subject-card {
+    min-height: 0 !important;
+    padding: 10px 10px 9px !important;
+  }
+
+  .view-item {
+    gap: 8px !important;
+    padding: 8px !important;
+  }
+
+  .view-text {
+    font-size: 13px !important;
+  }
+
+  .item-card {
+    gap: 6px !important;
+    padding: 6px 8px !important;
+  }
+
+  .item-content {
+    font-size: 13px !important;
+  }
+
+  .toolbar {
+    gap: 8px !important;
+    padding: 6px 8px !important;
+    margin-bottom: 8px !important;
+  }
+
+  .tool-divider {
+    display: none !important;
+  }
+
+  .att-thumb {
+    width: 84px !important;
+    height: 84px !important;
+  }
+
+  .att-img-meta {
+    max-width: 84px !important;
+  }
+
+  .att-doc {
+    width: 100% !important;
+    min-width: 0;
+  }
+
+  .lh-item {
+    gap: 8px !important;
+    padding: 8px !important;
+  }
+
+  .hist-item {
+    padding: 8px !important;
+  }
+
+  .foot {
+    gap: 6px !important;
+  }
+
+  /* ---------- 6. AI ---------- */
+
+  /* 桌面的 calc(100vh - 150px) + min-height 420 在手表上必然纵向溢出，改为自然高度 + 消息区限高 */
+  .ai-wrap {
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  .ai-head {
+    gap: 6px !important;
+    margin-bottom: 8px !important;
+  }
+
+  .ai-title {
+    font-size: 16px !important;
+  }
+
+  .ai-msgs {
+    min-height: 140px;
+    max-height: 50vh;
+    gap: 8px !important;
+    padding: 10px 8px !important;
+    border-radius: 12px !important;
+  }
+
+  .ai-row {
+    gap: 6px !important;
+  }
+
+  .ai-avatar {
+    flex: 0 0 24px !important;
+    width: 24px !important;
+    height: 24px !important;
+    font-size: 13px !important;
+  }
+
+  .ai-bubble {
+    max-width: 86% !important;
+    padding: 7px 9px !important;
+    border-radius: 10px !important;
+    font-size: 13px !important;
+    line-height: 1.55 !important;
+  }
+
+  .ai-bubble.md .md-table {
+    font-size: 12px !important;
+  }
+
+  .ai-bubble.md .md-table th,
+  .ai-bubble.md .md-table td {
+    padding: 4px 6px !important;
+  }
+
+  .ai-model-menu {
+    right: auto !important;
+    left: 0 !important;
+    width: min(240px, calc(100vw - 16px)) !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    max-height: 50vh !important;
+  }
+
+  .ai-input-row {
+    gap: 6px !important;
+    margin-top: 8px !important;
+  }
+
+  .ai-input-row textarea {
+    height: 52px !important;
+    padding: 8px 9px !important;
+    border-radius: 11px !important;
+    font-size: 13px !important;
+    line-height: 1.45 !important;
+  }
+
+  .ai-send {
+    height: 44px !important;
+    padding: 0 12px !important;
+    font-size: 13px !important;
+  }
+
+  .ai-chips {
+    gap: 6px !important;
+  }
+
+  .ai-chip {
+    padding: 4px 10px !important;
+    font-size: 12px !important;
+  }
+
+  .ai-foot {
+    margin-top: 8px !important;
+    font-size: 11px !important;
+  }
+
+  /* ---------- 7. 课表 ---------- */
+  .tt-holiday,
+  .tt-now {
+    margin-bottom: 10px !important;
+    padding: 9px 12px !important;
+    font-size: 13px !important;
+  }
+
+  .tt-row {
+    gap: 8px !important;
+    padding: 8px 10px !important;
+    margin-bottom: 6px !important;
+  }
+
+  .tt-row.now {
+    transform: none !important;
+  }
+
+  .tt-row .tt-time {
+    width: 38px !important;
+    font-size: 12px !important;
+  }
+
+  .tt-row .tt-name {
+    min-width: 0 !important;
+    font-size: 13px !important;
+  }
+
+  .tt-row.lesson .tt-name {
+    font-size: 14px !important;
+  }
+
+  .tt-row .tt-range {
+    font-size: 11px !important;
+  }
+
+  /* 今日列表：课程行的起止时间在 198px 屏上会把课名挤成一列一个字。
+     开始时间已由左侧 tt-time 显示，这里只保留课间行的时段（课间行没有左侧时间）。 */
+  .tt-row:not(.break) .tt-range {
+    display: none !important;
+  }
+
+  /* 课间/午休行：左侧时间占位为 0 但 flex gap 还在，收紧后「午餐 + 午休」这类名字才能一行放下 */
+  .tt-row.break {
+    gap: 4px !important;
+    padding: 4px 8px !important;
+  }
+
+  .tt-row.break .tt-name {
+    font-size: 12px !important;
+  }
+
+  .tt-row.break .tt-range {
+    font-size: 11px !important;
+  }
+
+  .tt-grid {
+    min-width: 420px;
+    border-spacing: 4px !important;
+    font-size: 12px !important;
+  }
+
+  .tt-grid th {
+    padding: 6px 4px !important;
+    font-size: 12px !important;
+  }
+
+  .tt-grid .tt-time-cell {
+    width: 42px !important;
+    padding: 6px 4px !important;
+    font-size: 11px !important;
+  }
+
+  .tt-cell {
+    padding: 8px 4px !important;
+    font-size: 12px !important;
+  }
+
+  .edit-panel,
+  .swap-panel {
+    margin-bottom: 12px !important;
+  }
+
+  .edit-row {
+    gap: 4px !important;
+  }
+
+  .edit-row .input,
+  .edit-row .select {
+    font-size: 13px !important;
+  }
+
+  .edit-row .name {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+
+  .swap-grid {
+    max-height: 260px !important;
+    padding: 6px !important;
+  }
+
+  /* 换课面板的目标选择框是 width:auto 且同行 .grow 有 140px 下限，会顶出面板 */
+  .controls .select {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .edit-panel .grow,
+  .swap-panel .grow {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+
+  .swap-cell {
+    padding: 6px 8px !important;
+    font-size: 12px !important;
+  }
+
+  /* ---------- 8. 天气 ---------- */
+  .wx-panel {
+    padding: 10px !important;
+  }
+
+  .wx-grid,
+  .wx-col {
+    gap: 8px !important;
+  }
+
+  .wx-now {
+    gap: 10px !important;
+  }
+
+  .wx-now-icon {
+    font-size: 36px !important;
+  }
+
+  .wx-now-temp {
+    font-size: 28px !important;
+  }
+
+  .wx-now-text {
+    font-size: 13px !important;
+  }
+
+  .wx-chips {
+    gap: 8px !important;
+    margin-top: 10px !important;
+  }
+
+  .wx-days {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .wx-hour {
+    min-width: 52px !important;
+  }
+
+  /* ---------- 9. 日历 ---------- */
+
+  /* 7 列在 198px 下每格只有 ~22px：单元格缩成点阵，事件改成彩色圆点，点日期看详情 */
+  .cal-page {
+    min-width: 0 !important;
+  }
+
+  .cal-month {
+    font-size: 16px !important;
+  }
+
+  .cal-nav {
+    gap: 4px !important;
+  }
+
+  .cal-card {
+    padding: 6px !important;
+  }
+
+  .cal-grid {
+    gap: 2px !important;
+  }
+
+  .cal-dow {
+    padding: 2px 0 !important;
+    font-size: 11px !important;
+  }
+
+  .cal-cell {
+    height: 46px !important;
+    padding: 2px 3px !important;
+    border-radius: 6px !important;
+    font-size: 10px !important;
+  }
+
+  .cal-cell .d {
+    font-size: 11px !important;
+  }
+
+  .cal-ev {
+    flex-flow: row wrap !important;
+    gap: 2px !important;
+    margin-top: 3px !important;
+  }
+
+  .cal-ev .e {
+    width: 5px !important;
+    height: 5px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    font-size: 0 !important;
+    line-height: 0 !important;
+  }
+
+  .cal-ev .e-more {
+    display: none !important;
+  }
+
+  .cal-legend {
+    gap: 8px !important;
+    margin-top: 10px !important;
+    font-size: 11px !important;
+  }
+
+  .cd-text {
+    font-size: 12.5px !important;
+  }
+
+  /* ---------- 10. 值日 ---------- */
+  .duty-banner {
+    margin-bottom: 12px !important;
+    padding: 10px !important;
+  }
+
+  .b-main {
+    font-size: 17px !important;
+  }
+
+  /* 7 列周表无法在手表上排开：整表在自身容器内横向滑动，不撑破页面 */
+  .duty-table {
+    display: block !important;
+    max-width: 100%;
+    overflow-x: auto !important;
+    font-size: 12px !important;
+  }
+
+  .duty-table th,
+  .duty-table td {
+    padding: 6px 8px !important;
+  }
+
+  .duty-table thead th,
+  .duty-table tbody th {
+    width: auto !important;
+    font-size: 12px !important;
+    white-space: nowrap;
+  }
+
+  .duty-note {
+    margin-top: 10px !important;
+  }
+
+  .empty-box {
+    padding: 20px 10px !important;
+  }
+
+  /* ---------- 11. 班费 / 收支 / 统计 ---------- */
+  .sum-cards {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 8px !important;
+    margin-bottom: 10px !important;
+  }
+
+  .sum-card {
+    padding: 10px !important;
+  }
+
+  .sum-card .lbl {
+    font-size: 12px !important;
+  }
+
+  .sum-card .val {
+    font-size: 20px !important;
+  }
+
+  .sub-note {
+    margin: -2px 0 10px !important;
+    font-size: 12px !important;
+  }
+
+  .add-form {
+    margin-bottom: 12px !important;
+    padding: 10px !important;
+  }
+
+  .w-date,
+  .w-type,
+  .w-amount {
+    flex: 1 1 100% !important;
+    width: 100% !important;
+  }
+
+  .grow {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+
+  .table-card {
+    padding: 8px !important;
+  }
+
+  .table-scroll table {
+    white-space: nowrap;
+  }
+
+  .col-op {
+    width: auto !important;
+  }
+
+  .fund-imgs {
+    gap: 6px !important;
+  }
+
+  .fund-img,
+  .fund-img img,
+  .img-add {
+    width: 88px !important;
+  }
+
+  .fund-img img,
+  .img-add {
+    height: 88px !important;
+  }
+
+  .donate-title {
+    margin: 18px 0 10px !important;
+    font-size: 14px !important;
+  }
+
+  .donate-cards {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .donate-card {
+    padding: 12px !important;
+  }
+
+  .donate-card img {
+    width: 140px !important;
+    height: 140px !important;
+  }
+
+  .stats-page {
+    gap: 10px !important;
+  }
+
+  /* 柱状图：列间距 18px 在 198px 屏上会把「¥171.50」这类刻度挤出卡片 */
+  .chart-card {
+    margin-bottom: 12px !important;
+  }
+
+  .chart-card .tt {
+    margin-bottom: 8px !important;
+  }
+
+  .legend {
+    gap: 8px !important;
+    font-size: 11px !important;
+  }
+
+  /* 柱状图：6 个月的净额刻度并排在 182px 里必然互相压字，改成列定宽 + 卡片内横向滑动 */
+  .bars {
+    gap: 6px !important;
+    height: 140px !important;
+    overflow-x: auto !important;
+  }
+
+  .col {
+    flex: 1 0 54px !important;
+    min-width: 54px !important;
+  }
+
+  .pair {
+    gap: 3px !important;
+    height: 110px !important;
+  }
+
+  .vl {
+    font-size: 11px !important;
+  }
+
+  .ml {
+    font-size: 11px !important;
+  }
+
+  .bar-row {
+    grid-template-columns: 64px minmax(0, 1fr) 40px !important;
+    gap: 6px !important;
+  }
+
+  .bar-label,
+  .bar-value {
+    font-size: 11.5px !important;
+  }
+
+  .section-title {
+    font-size: 13px !important;
+  }
+
+  /* ---------- 12. 投票 / 活动 ---------- */
+  .vote-grid,
+  .act-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .vote-wrap,
+  .act-wrap {
+    min-width: 0 !important;
+  }
+
+  .actions {
+    justify-content: flex-start !important;
+    margin-bottom: 8px !important;
+  }
+
+  .vote-title,
+  .act-title {
+    gap: 6px !important;
+    font-size: 14px !important;
+  }
+
+  .vote-opt {
+    gap: 8px !important;
+    margin-top: 8px !important;
+    padding: 9px 10px !important;
+  }
+
+  .vote-opt .txt {
+    font-size: 13px !important;
+  }
+
+  .vote-meta,
+  .act-meta {
+    gap: 8px !important;
+    font-size: 11.5px !important;
+  }
+
+  .act-desc {
+    font-size: 12.5px !important;
+  }
+
+  .act-acts {
+    gap: 6px !important;
+    margin-top: 10px !important;
+    padding-top: 8px !important;
+  }
+
+  .grow150,
+  .grow130,
+  .grow110 {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+
+  .person {
+    padding: 3px 9px !important;
+    font-size: 12px !important;
+  }
+
+  .tip-bar {
+    padding: 8px 10px !important;
+    font-size: 12px !important;
+  }
+
+  /* ---------- 13. 消息 ---------- */
+  .mc-page {
+    min-width: 0 !important;
+  }
+
+  .mc-side,
+  .mc-main {
+    border-radius: 12px !important;
+  }
+
+  .mc-search-row {
+    gap: 6px !important;
+    padding: 8px !important;
+  }
+
+  .mc-search {
+    padding: 7px 9px !important;
+    font-size: 13px !important;
+  }
+
+  .dm-side-item {
+    gap: 6px !important;
+    padding: 9px 10px !important;
+  }
+
+  .dm-side-name {
+    font-size: 13px !important;
+  }
+
+  .dm-head {
+    gap: 6px !important;
+    padding: 8px 10px !important;
+  }
+
+  .mc-head-ops {
+    gap: 4px !important;
+  }
+
+  .mc-hint {
+    display: none !important;
+  }
+
+  .mc-menu {
+    min-width: 0 !important;
+    width: min(168px, calc(100vw - 16px)) !important;
+  }
+
+  .dm-body {
+    gap: 8px !important;
+    padding: 10px 8px !important;
+  }
+
+  .dm-msg {
+    max-width: 90% !important;
+    padding: 7px 9px !important;
+    border-radius: 11px !important;
+    font-size: 13px !important;
+    line-height: 1.55 !important;
+  }
+
+  .dm-foot {
+    padding: 8px !important;
+  }
+
+  .foot-input {
+    min-height: 40px !important;
+    padding: 8px 9px !important;
+    font-size: 14px !important;
+  }
+
+  .link-embed[src*='bilibili'] {
+    height: 150px !important;
+  }
+
+  .link-img {
+    max-width: 100% !important;
+  }
+
+  .wall-post {
+    margin-bottom: 8px !important;
+    padding: 10px !important;
+  }
+
+  /* ---------- 14. 我的 ---------- */
+  .account-card {
+    gap: 10px !important;
+    margin-bottom: 10px !important;
+  }
+
+  .me-avatar {
+    width: 44px !important;
+    height: 44px !important;
+    font-size: 19px !important;
+  }
+
+  .me-name {
+    font-size: 15px !important;
+  }
+
+  .me-meta {
+    font-size: 12px !important;
+  }
+
+  .me-grid-2 {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .sec-title {
+    margin-bottom: 8px !important;
+    font-size: 14px !important;
+  }
+
+  .alert {
+    margin-bottom: 8px !important;
+    padding: 8px 10px !important;
+    font-size: 12px !important;
+    line-height: 1.6 !important;
+  }
+
+  .sw-row {
+    gap: 6px !important;
+    font-size: 13px !important;
+  }
+
+  .sw-row small {
+    font-size: 11.5px !important;
+  }
+
+  /* ---------- 15. 下载 / 介绍 / 更新 ---------- */
+  .hero {
+    padding: 14px 12px !important;
+    border-radius: 12px !important;
+  }
+
+  .hero h1,
+  .guide .hero .hi {
+    font-size: 18px !important;
+    letter-spacing: 0 !important;
+  }
+
+  .hero p,
+  .guide .hero .sub {
+    font-size: 12.5px !important;
+  }
+
+  .dl,
+  .guide,
+  .log {
+    line-height: 1.65 !important;
+  }
+
+  .dl h2,
+  .guide h2 {
+    margin-top: 18px !important;
+    padding-left: 8px !important;
+    font-size: 15.5px !important;
+  }
+
+  .guide h3 {
+    font-size: 14px !important;
+  }
+
+  .guide ul,
+  .guide ol,
+  .log ul {
+    padding-left: 16px !important;
+  }
+
+  .guide li,
+  .log li {
+    font-size: 12.5px !important;
+  }
+
+  .guide .note {
+    padding: 8px 10px !important;
+    font-size: 12px !important;
+  }
+
+  .guide .toc {
+    padding: 10px !important;
+  }
+
+  .guide .toc a {
+    margin: 2px 10px 2px 0 !important;
+    font-size: 13px !important;
+  }
+
+  .cards {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .dl-card {
+    padding: 12px !important;
+    border-radius: 12px !important;
+  }
+
+  .dl-card h3 {
+    font-size: 15px !important;
+  }
+
+  .note {
+    padding: 10px !important;
+    font-size: 13px !important;
+  }
+
+  .dl-code {
+    padding: 6px 8px !important;
+  }
+
+  .dl-code-val {
+    font-size: 13px !important;
+  }
+
+  .dl-edit {
+    padding: 12px !important;
+  }
+
+  .faq dd {
+    font-size: 13px !important;
+  }
+
+  .ver-tabs {
+    gap: 6px !important;
+    padding-bottom: 8px !important;
+  }
+
+  .ver-tabs button {
+    padding: 5px 10px !important;
+    font-size: 12px !important;
+  }
+
+  .ver h2 {
+    margin: 14px 0 4px !important;
+    padding-left: 8px !important;
+    font-size: 15px !important;
+  }
+
+  /* ---------- 16. 后台 ---------- */
+
+  /* 后台有 10 个页签：单行横向滑动，不折成三行占满首屏 */
+  .admin .tabs {
+    flex-wrap: nowrap !important;
+    gap: 4px !important;
+    margin-bottom: 10px !important;
+    overflow-x: auto !important;
+  }
+
+  .admin .tab {
+    flex: 0 0 auto;
+    padding: 5px 9px !important;
+    border-radius: 8px 8px 0 0 !important;
+    font-size: 12px !important;
+  }
+
+  /* 后台倒计时行：日期框固定 170px，198px 屏上会把整行顶出卡片 */
+  .cd-row {
+    flex-wrap: wrap !important;
+  }
+
+  .cd-row .input {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+
+  .cd-row .date {
+    flex: 1 1 100% !important;
+  }
+
+  .section-row {
+    gap: 6px !important;
+  }
+
+  /* ---------- 17. Dino ---------- */
+  .dino-hero {
+    gap: 8px !important;
+    margin-bottom: 10px !important;
+  }
+
+  .dino-hero h1 {
+    font-size: 20px !important;
+  }
+
+  .dino-hero h1 span {
+    font-size: 12px !important;
+  }
+
+  .total-card {
+    gap: 6px !important;
+    margin-bottom: 10px !important;
+    padding: 10px !important;
+  }
+
+  .total-num {
+    font-size: 24px !important;
+  }
+
+  .leaderboard {
+    margin-bottom: 10px !important;
+  }
+
+  .leaderboard h2 {
+    font-size: 15px !important;
+  }
+
+  .podium {
+    gap: 6px !important;
+    margin-top: 10px !important;
+  }
+
+  .podium-card {
+    gap: 8px !important;
+    padding: 8px 10px !important;
+  }
+
+  .mobile-tip {
+    gap: 8px !important;
+    padding: 8px 10px !important;
+    font-size: 12px !important;
+  }
+
+  .game-hud {
+    gap: 6px 10px !important;
+    margin-bottom: 8px !important;
+  }
+
+  .game-overlay {
+    gap: 6px !important;
+    padding: 8px !important;
+  }
+
+  .game-overlay strong {
+    font-size: 13px !important;
+  }
+
+  .game-overlay span {
+    font-size: 12px !important;
+  }
+
+  .game-actions {
+    gap: 6px !important;
+    margin-top: 8px !important;
+  }
+
+  .game-actions .btn {
+    min-height: 42px;
+    padding: 8px 12px !important;
+    font-size: 13.5px !important;
+  }
+
+  .duck-btn {
+    min-width: 96px !important;
+  }
+}

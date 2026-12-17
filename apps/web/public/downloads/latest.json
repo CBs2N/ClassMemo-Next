@@ -1,7 +1,7 @@
 {
-  "version": "3.6.32",
-  "date": "2026-12-16",
-  "installerUrl": "/downloads/ClassMemo-Setup-3.6.32.exe",
-  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.32-portable.zip",
-  "notes": "修复图片上传与头像回显、作业同步、客户端设置和更新问题。"
+  "version": "3.6.33",
+  "date": "2026-12-18",
+  "installerUrl": "/downloads/ClassMemo-Setup-3.6.33.exe",
+  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.33-portable.zip",
+  "notes": "新增手表屏幕适配；修复图片上传与头像回显、作业同步、客户端设置和更新问题。"
 }

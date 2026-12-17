@@ -52,8 +52,8 @@ android {
         applicationId = "com.cbs2n.classmemo.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "3.6.32"
+        versionCode = 23
+        versionName = "3.6.33"
 
         // 服务器地址默认值：**只在「站内分发版」构建时注入**（-Pclassmemo.defaultBase=...），
         // 公开版恒为空串 —— 公开仓库与公开 APK 里都不出现真实地址。
