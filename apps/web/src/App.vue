@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppLayout from './layouts/AppLayout.vue'
 import ToastHost from './components/ToastHost.vue'
 import { useAuthStore } from './stores/auth'
@@ -12,6 +12,7 @@ import { api } from './api/client'
 import { isTauri, invokeResult, invokeSafe } from './api/tauri'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const ui = useUiStore()
 const unread = useUnreadStore()
@@ -187,6 +188,21 @@ function onWindowRejection(event) {
   reportError('未处理的 Promise', (reason && reason.message) || String(reason), '')
 }
 
+// 路由懒加载失败（旧内核缺 API / 断网 / 发版后旧 chunk 失效）时给出可见提示与重试入口，
+// 不让用户对着空白内容区猜；错误同时进 classmemo.errors 便于线上排查。
+const routeError = ref('')
+const offRouteError = router.onError((err) => {
+  const msg = (err && err.message) || String(err || '未知错误')
+  routeError.value = msg
+  reportError('页面加载失败', msg, '')
+})
+const offRouteDone = router.afterEach(() => {
+  routeError.value = ''
+})
+function reloadPage() {
+  window.location.reload()
+}
+
 onMounted(() => {
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onWindowRejection)
@@ -211,6 +227,8 @@ onBeforeUnmount(() => {
   if (offDm) offDm()
   if (offMemo) offMemo()
   if (offLong) offLong()
+  if (offRouteError) offRouteError()
+  if (offRouteDone) offRouteDone()
 })
 </script>
 
@@ -224,6 +242,11 @@ onBeforeUnmount(() => {
       {{ updating ? '下载中…' : '立即下载并安装' }}
     </button>
     <button class="btn ghost sm" @click="clientUpdate = null">稍后</button>
+  </div>
+  <div v-if="routeError" class="route-error" role="alert">
+    <strong>页面加载失败</strong>
+    <span class="route-error-msg">{{ routeError }}</span>
+    <button class="btn primary sm" type="button" @click="reloadPage">重新加载</button>
   </div>
   <ToastHost />
 </template>
@@ -244,5 +267,31 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   box-shadow: var(--shadow-lg);
   font-size: 13px;
+}
+
+.route-error {
+  position: fixed;
+  right: 8px;
+  bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  left: 8px;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger, #d33);
+  border-radius: 12px;
+  background: var(--panel-solid, #fff);
+  box-shadow: var(--shadow-lg, 0 8px 24px rgb(0 0 0 / 20%));
+  color: var(--text, #111);
+  font-size: 12px;
+  text-align: center;
+}
+
+.route-error-msg {
+  max-width: 100%;
+  word-break: break-word;
+  color: var(--text-dim, #666);
 }
 </style>

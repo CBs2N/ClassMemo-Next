@@ -1,3 +1,5 @@
+// 旧内核兜底必须最先执行：要在 Vue / 路由懒加载之前补上缺失 API（如 Promise.allSettled）
+import './polyfills.js'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'

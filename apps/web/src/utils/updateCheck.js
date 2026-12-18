@@ -41,7 +41,7 @@ export function startUpdateCheck(options = {}) {
   const mine = currentEntry()
   const useVersionFile = !mine && !!MINE_VERSION
   // 既拿不到入口名、也没有注入版本号（纯前端开发态）才放弃
-  if ((!mine && !MINE_VERSION) || typeof fetch !== 'function') return () => {}
+  if ((!mine && !MINE_VERSION) || typeof fetch !== 'function' || typeof AbortController !== 'function') return () => {}
 
   let stopped = false
   let notified = false

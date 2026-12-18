@@ -14,8 +14,13 @@ let toastSeq = 0
 
 export const useUiStore = defineStore('ui', {
   state: () => {
-    // 非法/过期的存储值回退默认主题
-    const saved = localStorage.getItem('memo-theme')
+    // 非法/过期的存储值回退默认主题；隐私模式/禁用存储时 localStorage 会抛错
+    let saved = ''
+    try {
+      saved = localStorage.getItem('memo-theme') || ''
+    } catch {
+      /* 忽略 */
+    }
     return {
       theme: THEMES.some((t) => t.key === saved) ? saved : 'glass',
       sidebarOpen: false, // 移动端抽屉
@@ -27,7 +32,11 @@ export const useUiStore = defineStore('ui', {
   actions: {
     setTheme(key) {
       this.theme = key
-      localStorage.setItem('memo-theme', key)
+      try {
+        localStorage.setItem('memo-theme', key)
+      } catch {
+        /* 忽略 */
+      }
       this.applyTheme()
     },
     applyTheme() {

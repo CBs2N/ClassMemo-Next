@@ -1,7 +1,7 @@
 {
-  "version": "3.6.33",
+  "version": "3.6.34",
   "date": "2026-12-18",
-  "installerUrl": "/downloads/ClassMemo-Setup-3.6.33.exe",
-  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.33-portable.zip",
-  "notes": "新增手表屏幕适配；修复图片上传与头像回显、作业同步、客户端设置和更新问题。"
+  "installerUrl": "/downloads/ClassMemo-Setup-3.6.34.exe",
+  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.34-portable.zip",
+  "notes": "新增手表屏幕适配，修复旧内核（手表/旧 WebView）缺少新 API 导致的脚本错误与白屏；修复图片上传与头像回显、作业同步、客户端设置和更新问题。"
 }
