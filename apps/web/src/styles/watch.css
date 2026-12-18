@@ -62,6 +62,8 @@
   html,
   body {
     max-width: 100%;
+    /* 旧 WebKit 不认 overflow-x: clip（Safari 16+），先给 hidden 兜底防止横向滚动 */
+    overflow-x: hidden;
     overflow-x: clip;
   }
 
@@ -213,14 +215,29 @@
     right: 6px !important;
     left: 6px !important;
     width: auto !important;
-    max-height: calc(100vh - 46px - var(--watch-tab-h) - 10px);
+    /* 顶栏带 backdrop-filter 会当 fixed 的包含块，不能用 top+bottom 撑高；
+       用 max-height 限高，底边停在快捷栏上方 10px，内部滚动 */
+    max-height: calc(100vh - 46px - var(--watch-tab-h) - 10px) !important;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     padding: 6px !important;
     background: var(--watch-surface) !important;
   }
 
   .topbar .panel .opt {
     padding: 6px !important;
+  }
+
+  /* 矮屏（240×240 等）：主题项压紧一点，一屏能多看几项 */
+  @media (max-height: 280px) {
+    .topbar .panel .opt {
+      padding: 4px !important;
+    }
+
+    .topbar .panel .swatch {
+      width: 20px !important;
+      height: 20px !important;
+    }
   }
 
   .topbar .panel .swatch {
@@ -234,6 +251,8 @@
 
   /* 侧边抽屉：不超过屏宽，菜单项加大点按高度 */
   .sidebar {
+    /* 旧内核不认 min()（Safari < 11.1），先用 vw 兜底，避免固定宽在 198px 屏上溢出 */
+    width: 82vw !important;
     width: min(82vw, 260px) !important;
     gap: 4px !important;
     padding: 10px 8px !important;
@@ -291,14 +310,16 @@
   .mask .box {
     width: calc(100vw - 12px) !important;
     max-width: 100% !important;
-    max-height: 92vh !important;
+    max-height: calc(100vh - 12px) !important;
     border-radius: 12px !important;
+    overflow: hidden !important;
 
     /* 玻璃主题面板是半透明的，弹窗正文会透出底下页面的字；小屏上直接换不透明底 */
     background: var(--watch-surface) !important;
   }
 
   .mask .head {
+    flex: 0 0 auto;
     gap: 8px !important;
     padding: 9px 10px !important;
   }
@@ -310,11 +331,18 @@
   }
 
   .mask .body {
+    /* 旧 WebKit 里 flex 子项默认 min-height:auto，正文区不会收缩，
+       会把页脚按钮顶出弹窗/压在正文上；必须显式允许收缩并自己滚动 */
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
     padding: 10px !important;
   }
 
   /* 弹窗页脚：单行。说明文字（发布时间/编辑人）可省略号截断，按钮不换行、不把正文区挤没 */
   .mask .foot {
+    flex: 0 0 auto;
     flex-wrap: nowrap !important;
     align-items: center;
     gap: 6px !important;
@@ -340,6 +368,24 @@
     min-height: 32px;
     padding: 5px 8px !important;
     font-size: 12px !important;
+  }
+
+  /* 矮屏（240×240 / 198×242）：弹窗正文收紧一点，首屏尽量完整显示前两个表单项，
+     不把输入框切一半露在页脚上面 */
+  @media (max-height: 280px) {
+    .mask .body {
+      padding: 8px !important;
+    }
+
+    .mask .body .input,
+    .mask .body .select {
+      min-height: 32px !important;
+      padding: 5px 8px !important;
+    }
+
+    .mask .body .textarea {
+      min-height: 52px !important;
+    }
   }
 
   /* 备忘录弹窗页脚是「说明文字 + 弹性占位 + 按钮」：说明在手表上省略（正文才是重点），
@@ -782,6 +828,7 @@
   .ai-model-menu {
     right: auto !important;
     left: 0 !important;
+    width: calc(100vw - 16px) !important;
     width: min(240px, calc(100vw - 16px)) !important;
     min-width: 0 !important;
     max-width: none !important;
@@ -1340,6 +1387,7 @@
 
   .mc-menu {
     min-width: 0 !important;
+    width: calc(100vw - 16px) !important;
     width: min(168px, calc(100vw - 16px)) !important;
   }
 
@@ -1649,5 +1697,119 @@
 
   .duck-btn {
     min-width: 96px !important;
+  }
+
+  /* ---------- 18. 旧内核 flex gap 回退 ---------- */
+  /* 旧 WebKit / 旧 Chromium（Safari < 14.1、Chrome < 84）不支持 flex 布局的 gap：
+     按钮、页签、输入框会紧贴在一起甚至像重叠。polyfills.js 探测到缺 gap 时给 <html>
+     加 .no-flex-gap，这里用相邻兄弟 margin 把间距补回来（新内核不受影响）。 */
+
+  /* 纵向排列（margin-top） */
+  .no-flex-gap .toasts > * + * {
+    margin-top: 8px !important;
+  }
+
+  .no-flex-gap .home-blocks > * + *,
+  .no-flex-gap .stats-page > * + * {
+    margin-top: 10px !important;
+  }
+
+  .no-flex-gap .bar-chart > * + * {
+    margin-top: 9px !important;
+  }
+
+  .no-flex-gap .dino-hero > * + *,
+  .no-flex-gap .wx-grid > * + *,
+  .no-flex-gap .wx-col > * + *,
+  .no-flex-gap .memo-items > * + *,
+  .no-flex-gap .memo-view > * + * {
+    margin-top: 8px !important;
+  }
+
+  .no-flex-gap .total-card > * + *,
+  .no-flex-gap .game-overlay > * + *,
+  .no-flex-gap .field > * + * {
+    margin-top: 6px !important;
+  }
+
+  .no-flex-gap .leaderboard-head > * + * {
+    margin-top: 12px !important;
+  }
+
+  .no-flex-gap .bars .col > * + *,
+  .no-flex-gap .sidebar > * + *,
+  .no-flex-gap .side-foot > * + * {
+    margin-top: 4px !important;
+  }
+
+  .no-flex-gap .nav > * + * {
+    margin-top: 2px !important;
+  }
+
+  /* 横向排列（margin-left；换行后的行首会多缩进一个间距，小屏可接受） */
+  .no-flex-gap .panel .opt > * + *,
+  .no-flex-gap .card.me-card > * + *,
+  .no-flex-gap .top-row > * + *,
+  .no-flex-gap .wx-now > * + * {
+    margin-left: 10px !important;
+  }
+
+  .no-flex-gap .nav-item > * + *,
+  .no-flex-gap .mask .head > * + *,
+  .no-flex-gap .date-hero > * + *,
+  .no-flex-gap .view-item > * + *,
+  .no-flex-gap .wx-next > * + *,
+  .no-flex-gap .wx-card > * + *,
+  .no-flex-gap .wx-chips > * + *,
+  .no-flex-gap .cal-legend > * + *,
+  .no-flex-gap .legend > * + *,
+  .no-flex-gap .act-meta > * + *,
+  .no-flex-gap .stats-page .tabs > * + *,
+  .no-flex-gap .page-head > * + *,
+  .no-flex-gap .row > * + *,
+  .no-flex-gap .toolbar > * + *,
+  .no-flex-gap .vote-opt > * + *,
+  .no-flex-gap .vote-foot > * + *,
+  .no-flex-gap .mobile-tip > * + *,
+  .no-flex-gap .tt-row.lesson > * + * {
+    margin-left: 8px !important;
+  }
+
+  .no-flex-gap .mask .foot > * + *,
+  .no-flex-gap .toolbar .group > * + *,
+  .no-flex-gap .item-card > * + *,
+  .no-flex-gap .ai-input-row > * + *,
+  .no-flex-gap .ai-head > * + *,
+  .no-flex-gap .ai-chips > * + *,
+  .no-flex-gap .mc-search-row > * + *,
+  .no-flex-gap .bars > * + *,
+  .no-flex-gap .ops-row > * + *,
+  .no-flex-gap .sw-row > * + *,
+  .no-flex-gap .tt-page .tabs > * + *,
+  .no-flex-gap .tt-page .row.foot > * + *,
+  .no-flex-gap .act-acts > * + *,
+  .no-flex-gap .ver-tabs > * + *,
+  .no-flex-gap .top-right > * + *,
+  .no-flex-gap .section-row > * + *,
+  .no-flex-gap .game-actions > * + *,
+  .no-flex-gap .game-hud > * + *,
+  .no-flex-gap .day-tabs > * + * {
+    margin-left: 6px !important;
+  }
+
+  .no-flex-gap .topbar > * + *,
+  .no-flex-gap .swatches > * + *,
+  .no-flex-gap .cal-nav > * + *,
+  .no-flex-gap .nowrap.op > * + *,
+  .no-flex-gap .tt-row.break > * + *,
+  .no-flex-gap .wx-hours > * + *,
+  .no-flex-gap .btn > * + *,
+  .no-flex-gap .admin .tabs > * + *,
+  .no-flex-gap .edit-row > * + * {
+    margin-left: 4px !important;
+  }
+
+  .no-flex-gap .pair > * + * {
+    margin-left: 3px !important;
   }
 }

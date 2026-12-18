@@ -1,7 +1,7 @@
 {
-  "version": "3.6.34",
+  "version": "3.6.35",
   "date": "2026-12-18",
-  "installerUrl": "/downloads/ClassMemo-Setup-3.6.34.exe",
-  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.34-portable.zip",
-  "notes": "新增手表屏幕适配，修复旧内核（手表/旧 WebView）缺少新 API 导致的脚本错误与白屏；修复图片上传与头像回显、作业同步、客户端设置和更新问题。"
+  "installerUrl": "/downloads/ClassMemo-Setup-3.6.35.exe",
+  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.35-portable.zip",
+  "notes": "修复手表/旧内核误报「页面异常: Script error」；修复旧内核 flex 间距失效导致的按钮、页签贴在一起与弹窗内容/页脚重叠，优化主题面板与小屏弹窗布局。"
 }

@@ -200,6 +200,29 @@ if (typeof window.ResizeObserver !== 'function') {
   }
 }
 
+// flex gap（Chrome 84 / Safari 14.1）：旧内核不支持时给 <html> 加 no-flex-gap 标记，
+// 由 watch.css 第 18 节用相邻兄弟 margin 回退间距；否则按钮、页签会贴在一起像重叠。
+;(function detectFlexGap() {
+  try {
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;visibility:hidden;display:flex;flex-direction:column;row-gap:1px'
+    probe.appendChild(document.createElement('div'))
+    probe.appendChild(document.createElement('div'))
+    const root = document.documentElement
+    root.appendChild(probe)
+    const supported = probe.scrollHeight === 1
+    root.removeChild(probe)
+    if (!supported) root.classList.add('no-flex-gap')
+  } catch (err) {
+    // 探测失败按不支持处理
+    try {
+      document.documentElement.classList.add('no-flex-gap')
+    } catch (err2) {
+      /* 忽略 */
+    }
+  }
+})()
+
 // Element.prototype.replaceChildren（Chrome 86 / Safari 14）
 if (typeof Element !== 'undefined' && typeof Element.prototype.replaceChildren !== 'function') {
   Element.prototype.replaceChildren = function replaceChildren() {

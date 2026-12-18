@@ -168,7 +168,7 @@ watch(
 )
 // 未捕获错误兜底：原生错误文案（如 "X is not a function"）看不出出处，
 // 这里把消息 + 出错的脚本文件一起显示出来，线上排查一眼定位。
-function reportError(kind, message, source) {
+function logError(kind, message, source) {
   const where = source ? ` @ ${String(source).split('/').pop()}` : ''
   console.error(`[${kind}] ${message}${where}`, source || '')
   try {
@@ -176,11 +176,45 @@ function reportError(kind, message, source) {
     list.unshift({ kind, message: String(message).slice(0, 200), where: where.slice(0, 80), at: Date.now() })
     localStorage.setItem('classmemo.errors', JSON.stringify(list.slice(0, 20)))
   } catch { /* 隐私模式忽略 */ }
+  return where
+}
+
+let lastErrorToast = { key: '', at: 0 }
+function reportError(kind, message, source) {
+  const where = logError(kind, message, source)
+  const key = `${kind}:${message}:${where}`
+  const now = Date.now()
+  // 同一个错误短时间内重复触发（旧内核常见）只弹一次，避免刷屏
+  if (lastErrorToast.key === key && now - lastErrorToast.at < 4000) return
+  lastErrorToast = { key, at: now }
   ui.toast(`${kind}: ${String(message).slice(0, 60)}${where}`, 'err')
 }
 
+// 旧 WebKit 会把跨源脚本（浏览器/手表客户端自己注入的脚本）抛出的异常
+// 统一抹成没有来源的 "Script error."，与站点代码无关：只记录不弹 toast，
+// 否则每次打开页面都会弹一个吓人的「页面异常」，用户以为站点坏了。
+function isOpaqueScriptError(message, source, error) {
+  if (error || source) return false
+  return /^script error\.?$/i.test(String(message || '').trim())
+}
+
+function isCrossOriginSource(source) {
+  if (!source) return false
+  try {
+    return new URL(source, location.href).origin !== location.origin
+  } catch {
+    return false
+  }
+}
+
 function onWindowError(event) {
-  reportError('页面异常', event.message || '未知错误', event.filename)
+  const message = event.message || '未知错误'
+  const source = event.filename || ''
+  if (isOpaqueScriptError(message, source, event.error) || isCrossOriginSource(source)) {
+    logError('外部脚本异常', message, source)
+    return
+  }
+  reportError('页面异常', message, source)
 }
 
 function onWindowRejection(event) {
