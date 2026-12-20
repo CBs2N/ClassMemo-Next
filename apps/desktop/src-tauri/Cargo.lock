@@ -489,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "classmemo-desktop"
-version = "3.6.32"
+version = "3.6.36"
 dependencies = [
  "chrono",
  "serde",

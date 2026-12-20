@@ -11,6 +11,8 @@ import {
   invalidateDutyCache,
   invalidateHomeCache,
   invalidateMemoCache,
+  invalidateTodayCache,
+  memoPeriod,
   todayLocal,
 } from './home/homeData'
 import { mergePopupNotices, sortByLevel } from './home/notices'
@@ -218,6 +220,9 @@ let offLayout = null
 let offMemoUpdate = null
 let offLong = null
 let offDuty = null
+let offOverride = null
+let offHolidays = null
+let clockTimer = null
 let offDone = null
 let offReconnect = null
 
@@ -245,10 +250,21 @@ onBeforeMount(() => {
 
 // 页面一直开着跨天：可见时发现本地日期变了，同样要让缓存与数据块失效
 let lastLocalDay = todayLocal()
+let lastPeriod = memoPeriod()
+function refreshEffectiveDate() {
+  invalidateTodayCache()
+  refreshDataBlocks('homework', 'progress')
+}
 function onVisible() {
   if (document.visibilityState !== 'visible') return
   const day = todayLocal()
-  if (day === lastLocalDay) return
+  const period = memoPeriod()
+  if (day === lastLocalDay && period === lastPeriod) return
+  lastPeriod = period
+  if (day === lastLocalDay) {
+    refreshEffectiveDate()
+    return
+  }
   lastLocalDay = day
   invalidateHomeCache()
   refreshDataBlocks()
@@ -266,6 +282,13 @@ onMounted(() => {
   offMemoUpdate = onWs('memo-update', refreshHomework)
   offLong = onWs('longhw', refreshHomework)
   offDuty = onWs('duty', refreshDuty)
+  offHolidays = onWs('holidays', () => {
+    refreshDuty()
+    loadFestival()
+  })
+  offOverride = onWs('memo-override', refreshEffectiveDate)
+  // 前台一直开着也能跨过午夜和早上八点。普通检查只读时钟，不访问网络。
+  clockTimer = setInterval(onVisible, 15000)
   // 同一账号在别的设备上勾了作业 → 这台设备的"今日作业"也要立刻变绿
   offDone = onWs('homework-done', () => {
     invalidateDoneCache()
@@ -287,6 +310,9 @@ onBeforeUnmount(() => {
   if (offLayout) offLayout()
   if (offMemoUpdate) offMemoUpdate()
   if (offLong) offLong()
+  clearInterval(clockTimer)
+  if (offOverride) offOverride()
+  if (offHolidays) offHolidays()
   if (offDuty) offDuty()
   if (offDone) offDone()
   if (offReconnect) offReconnect()

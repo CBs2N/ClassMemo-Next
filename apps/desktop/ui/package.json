@@ -1,7 +1,7 @@
 {
   "name": "classmemo-desktop-ui",
   "private": true,
-  "version": "3.6.35",
+  "version": "3.6.36",
   "license": "AGPL-3.0",
   "type": "module",
   "scripts": {

@@ -1437,3 +1437,60 @@ async fn oversized_json_body_returns_413() {
     assert!(msg.contains("过大"), "错误文案应说明是超限：{value}");
 }
 
+
+#[tokio::test]
+async fn local_download_links_survive_editing_and_resolve_to_the_actual_file() {
+    let (app, dir) = test_app().await;
+    let elec = login(&app, "elec01").await;
+    let downloads = dir.path().join("public/downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join("ClassMemo-Setup-1.0.0.exe"), b"abc").unwrap();
+    let payload = json!({
+        "version": "1.0.0",
+        "installerUrl": "/downloads/ClassMemo-Setup-1.0.0.exe",
+        "portableUrl": "/downloads/ClassMemo-Desktop-1.0.0-portable.zip"
+    });
+    let (status, body, _) =
+        call(&app, "PUT", "/api/client-download", Some(payload), Some(&elec)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["info"]["installerSha256"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(body["info"]["portableSha256"], "");
+    let (status, _, _) = call(
+        &app,
+        "PUT",
+        "/api/client-download",
+        Some(json!({ "installerUrl": "/other/file.exe" })),
+        Some(&elec),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn default_memo_change_and_clear_notify_connected_users() {
+    let (app, _dir, state) = test_app_with_state().await;
+    let elec = login(&app, "elec01").await;
+    let (_, mut events) = state.ws.register(Some(3));
+    for body in [json!({"date": "2026-11-15"}), json!({"date": null})] {
+        let (status, _, _) = call(&app, "PUT", "/api/override", Some(body), Some(&elec)).await;
+        assert_eq!(status, StatusCode::OK);
+        let msg: Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+        assert_eq!(msg["type"], "memo-override");
+    }
+}
+
+#[tokio::test]
+async fn finance_lists_only_installed_donation_codes() {
+    let (app, dir) = test_app().await;
+    let student = login(&app, "stu01").await;
+    let (_, body, _) = call(&app, "GET", "/api/finance", None, Some(&student)).await;
+    assert_eq!(body["donationCodes"], json!([]));
+    let qr = dir.path().join("public/qr");
+    std::fs::create_dir_all(&qr).unwrap();
+    std::fs::write(qr.join("wechat.png"), b"fixture").unwrap();
+    let (_, body, _) = call(&app, "GET", "/api/finance", None, Some(&student)).await;
+    assert_eq!(body["donationCodes"], json!(["wechat.png"]));
+}

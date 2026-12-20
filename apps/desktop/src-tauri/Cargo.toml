@@ -2,7 +2,7 @@
 
 [package]
 name = "classmemo-desktop"
-version = "3.6.35"
+version = "3.6.36"
 description = "班级平台桌面端（Tauri 2 + Vue + Rust）"
 authors = ["CBs2N"]
 edition = "2021"

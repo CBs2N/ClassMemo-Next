@@ -13,8 +13,13 @@ const auth = useAuthStore()
 
 async function onLogout() {
   if (!(await ui.confirm('退出登录？'))) return
-  await auth.logout()
-  router.push({ name: 'login' })
+  try {
+    await auth.logout()
+  } catch (e) {
+    ui.toast('退出失败，请重试。' + e.message, 'err')
+    return
+  }
+  await router.replace({ name: 'login' })
 }
 </script>
 

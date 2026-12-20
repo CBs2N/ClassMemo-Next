@@ -10,7 +10,7 @@ let memoPromise = null
 let donePromise = null
 let dutyPromise = null
 let cachedDay = '' // 主页缓存所属的本地日期，用于跨天失效
-let cachedAt = 0 // 最近一次写入缓存的时间戳（排查/调试用）
+let cachedPeriod = ''
 
 /** 本地时区的 YYYY-MM-DD（不能用 toISOString：那是 UTC，早上 8 点前会差一天） */
 export function todayLocal() {
@@ -19,20 +19,34 @@ export function todayLocal() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-/** 任一主页缓存跨过本地零点后都必须失效，不只 todayPromise。 */
+// 与后端 DAILY_RESET_HOUR 对齐。这里只判断缓存何时过期，实际日期由 /api/today 决定。
+export function memoPeriod() {
+  return todayLocal() + (new Date().getHours() < 8 ? '/early' : '/day')
+}
+
+export function invalidateTodayCache() {
+  todayPromise = null
+  todayDate = ''
+  invalidateMemoCache()
+}
+
+/** 跨零点更新所有数据，跨 8 点只更新作业和打勾。 */
 function ensureCurrentDay() {
   const day = todayLocal()
   if (cachedDay !== day) {
     invalidateHomeCache()
     cachedDay = day
   }
-  return day
+  const period = memoPeriod()
+  if (cachedPeriod !== period) {
+    invalidateTodayCache()
+    cachedPeriod = period
+  }
 }
 
 export function getToday() {
   ensureCurrentDay()
   if (!todayPromise) {
-    cachedAt = Date.now()
     const p = api
       .get('/api/today')
       .then((t) => {
@@ -112,12 +126,9 @@ export function invalidateDutyCache() {
 
 /** 作业内容或打勾整体变了：让首页缓存失效（四个 promise 全清，含 today） */
 export function invalidateHomeCache() {
-  todayPromise = null
-  memoPromise = null
-  donePromise = null
+  invalidateTodayCache()
   dutyPromise = null
-  todayDate = ''
-  cachedAt = 0
+  cachedPeriod = ''
   cachedDay = ''
 }
 

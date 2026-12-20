@@ -205,7 +205,7 @@ export function createDoneStore({ getUsername, toast }) {
    * 新写入一律走 IndexedDB 的散列键名。
    */
   async function importLegacyLocal() {
-    const u = String(getUsername() || 'anon')
+    const u = owner
     let rawDone = null
     let rawPending = null
     try {
@@ -296,12 +296,13 @@ export function createDoneStore({ getUsername, toast }) {
       const v = p.subjects[s]
       if (!v) continue
       try {
-        await api.post('/api/homework-done', {
+        const result = await api.post('/api/homework-done', {
           date,
           subject: s,
           done: !!v.done,
           items: v.items || [],
         })
+        if (result?.ok !== true) throw new Error('未收到打勾确认')
         if (p.subjects[s] && p.subjects[s].v === v.v) delete p.subjects[s]
       } catch {
         failed = true
@@ -312,7 +313,8 @@ export function createDoneStore({ getUsername, toast }) {
       const v = p.long[id]
       if (!v) continue
       try {
-        await api.post('/api/homework-done', { date, longId: id, done: !!v.done })
+        const result = await api.post('/api/homework-done', { date, longId: id, done: !!v.done })
+        if (result?.ok !== true) throw new Error('未收到打勾确认')
         if (p.long[id] && p.long[id].v === v.v) delete p.long[id]
       } catch {
         failed = true
@@ -371,6 +373,10 @@ export function createDoneStore({ getUsername, toast }) {
       return
     }
     if (!active() || seq !== loadSeq) return
+    // 缺少状态或日期不匹配时保留本地记录，不能当成「全部取消」。
+    if (!server?.subjects || typeof server.subjects !== 'object' || Array.isArray(server.subjects)) return
+    if (server.date != null && server.date !== date) return
+    if (!server.long || typeof server.long !== 'object' || Array.isArray(server.long)) return
     // 请求在途时若有写入已完成，旧响应不能覆盖已从待传队列移除的最新值。
     if (localRev !== rev || snapshot.some(([day, subjects, long]) =>
       Object.keys(subjects).some((s) => subjects[s] !== pending[day]?.subjects[s]) ||

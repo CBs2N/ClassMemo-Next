@@ -163,3 +163,12 @@ describe('API 请求重试', () => {
     localStorage.clear()
   })
 })
+
+it('反向代理误返回网页不能当作 API 写入成功', async () => {
+  try {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '<html>offline</html>' }))
+    await expect(api.post('/api/memo', {})).rejects.toThrow('响应格式异常')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

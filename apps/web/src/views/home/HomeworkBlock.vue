@@ -6,7 +6,7 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../../api/client'
 import { rtLines } from '../../utils/richtext'
-import { refreshDone, getMemo, getTodayDate } from './homeData'
+import { refreshDone, getMemo } from './homeData'
 import { subjectIcon } from './subjectIcons'
 
 const HW_COLS2_ITEMS = 4 // 4 条以上才分两栏（两栏最少 2+2 才不难看）
@@ -18,9 +18,12 @@ const finished = ref(0)
 const total = ref(0)
 const longDoneMap = ref({}) // 长作业完成态：id -> bool
 
-const memoUrl = computed(() => ({ path: '/memo', query: getTodayDate() ? { date: getTodayDate() } : {} }))
+const memoDate = ref('')
+const memoUrl = computed(() => ({ path: '/memo', query: memoDate.value ? { date: memoDate.value } : {} }))
+let requestId = 0
 
 async function load() {
+  const id = ++requestId
   state.value = 'loading'
   try {
     const [memo, doneData, longResult] = await Promise.all([
@@ -28,6 +31,8 @@ async function load() {
       refreshDone().catch(() => null), // 打勾数据拿不到也要显示作业本身
       api.get('/api/long-homeworks').catch(() => null),
     ])
+    if (id !== requestId) return
+    memoDate.value = memo.date || ''
     const memos = (memo && memo.memos) || {}
     const subjects = memo && Array.isArray(memo.subjects) && memo.subjects.length ? memo.subjects : Object.keys(memos)
     const doneSub = (doneData && doneData.subjects) || {}
@@ -77,7 +82,7 @@ async function load() {
     longDoneMap.value = longDone
     state.value = 'ready'
   } catch {
-    state.value = 'error'
+    if (id === requestId) state.value = 'error'
   }
 }
 
@@ -101,6 +106,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisible)
 })
 onBeforeUnmount(() => {
+  requestId++
   document.removeEventListener('visibilitychange', onVisible)
 })
 

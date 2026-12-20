@@ -161,10 +161,14 @@ function onDocClick(event) {
   void installDesktopUpdate(href)
 }
 
-// 登录后建立 WebSocket 广播连接，登出后断开
+// 切换账号时让旧请求失效，并使用新会话重新订阅。
 watch(
-  () => auth.isLogin,
-  (yes) => (yes ? connectWs() : disconnectWs()),
+  () => auth.user?.username,
+  (username) => {
+    unread.clear()
+    disconnectWs()
+    if (username) connectWs()
+  },
 )
 // 未捕获错误兜底：原生错误文案（如 "X is not a function"）看不出出处，
 // 这里把消息 + 出错的脚本文件一起显示出来，线上排查一眼定位。
@@ -258,6 +262,8 @@ onBeforeUnmount(() => {
   reducedTransparency.removeEventListener('change', onScroll)
   if (scrollRaf) cancelAnimationFrame(scrollRaf)
   if (perfRaf) cancelAnimationFrame(perfRaf)
+  disconnectWs()
+  unread.clear()
   if (offDm) offDm()
   if (offMemo) offMemo()
   if (offLong) offLong()
@@ -268,7 +274,7 @@ onBeforeUnmount(() => {
 
 <template>
   <router-view v-if="bare" />
-  <AppLayout v-else />
+  <AppLayout v-else-if="auth.isLogin && !auth.user.firstLogin && route.matched.length" :key="auth.user.username" />
   <!-- 桌面端发现新版：常驻提示条，toast 一闪而过太容易被漏掉 -->
   <div v-if="clientUpdate?.hasUpdate" class="update-bar">
     <span>发现新版本 {{ clientUpdate.latest }}</span>

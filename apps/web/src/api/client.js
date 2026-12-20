@@ -91,11 +91,16 @@ async function request(method, path, body, opts = {}) {
 
   const res = await fetchWithRetry(withBase(path), init)
   const text = await res.text()
+  if (init.signal?.aborted) throw abortError()
   let data = null
   if (text) {
     try {
       data = JSON.parse(text)
     } catch {
+      if (res.ok) {
+        const message = path === '/api/me/avatar' ? '未收到头像保存确认，请刷新后检查' : '服务器响应格式异常，请刷新后重试'
+        throw new ApiError(res.status, message)
+      }
       data = { error: text.slice(0, 200) }
     }
   }
@@ -109,6 +114,9 @@ async function request(method, path, body, opts = {}) {
     return { ok: true, localOnly: true, user: { ...avatarUser, avatar } }
   }
 
+  if (res.ok && res.status !== 204 && data == null) {
+    throw new ApiError(res.status, '服务器响应格式异常，请刷新后重试')
+  }
   if (!res.ok) {
     const err = new ApiError(res.status, data?.error || `请求失败（${res.status}）`, !!data?.needLogin)
     // 会话过期后不再停留在「看起来已登录」的页面，统一带回跳地址去登录页。

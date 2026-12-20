@@ -902,6 +902,7 @@ pub async fn set_override(
             db.settings.set_str("overrideMemoDate", None);
         })?;
         log(&state, &user.username, "override_memo", "clear", "取消默认显示");
+        broadcast(&state, "memo-override");
         return Ok(Json(json!({ "ok": true, "active": false })).into_response());
     }
     if !is_ymd(&date) {
@@ -949,6 +950,7 @@ pub async fn set_override(
         &date,
         &format!("默认显示（{from} ~ {to}，共 {span} 天）"),
     );
+    broadcast(&state, "memo-override");
     Ok(ok_with(json!({
         "active": true,
         "from": from,

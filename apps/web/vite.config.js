@@ -30,7 +30,7 @@ function emitVersionJson() {
       const html = fs.readFileSync(indexPath, 'utf8')
       // 取 index.html 真正引用的那个入口 js，别写死 "index-" 前缀：
       // 多页面构建后入口名由 rollup 的 input key 决定，前缀变了就会误判成"没有更新"。
-      const entry = (html.match(/src="\/?assets\/([A-Za-z0-9_.-]+\.js)"/) || ['', ''])[1]
+      const entry = (html.match(/<script\b[^>]*\bsrc="(?:[^"]*\/)?assets\/([A-Za-z0-9_.-]+\.js)"/i) || ['', ''])[1]
       fs.writeFileSync(
         path.join(out, 'version.json'),
         JSON.stringify({ version: 'v' + APP_VERSION, entry, builtAt: new Date().toISOString() }, null, 2),
@@ -46,10 +46,9 @@ function injectSwVersion() {
   return {
     name: 'classmemo-inject-sw-version',
     apply: 'build',
-    // 用 closeBundle 而不是 writeBundle：public 目录的拷贝在 writeBundle 阶段才落盘，
-    // closeBundle 保证 sw.js 已经在 dist 里。
-    closeBundle() {
-      const out = path.resolve(process.cwd(), 'dist')
+    // 使用实际输出目录，兼容 --outDir 和子路径部署。
+    writeBundle(options) {
+      const out = options.dir || path.resolve(process.cwd(), 'dist')
       const swPath = path.join(out, 'sw.js')
       if (!fs.existsSync(swPath)) return
       const src = fs.readFileSync(swPath, 'utf8')

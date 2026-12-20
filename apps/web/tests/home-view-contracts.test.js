@@ -103,3 +103,18 @@ describe('公告展示顺序与弹窗同步', () => {
     expect(alreadyPopped.has(3)).toBe(true)
   })
 })
+
+it('早上八点跨过作业切换时间后，作业与勾选使用服务端新日期，值日不变', async () => {
+  vi.setSystemTime(new Date(2026, 0, 2, 7, 59))
+  api.get.mockImplementation(async (path) => path === '/api/today'
+    ? { date: new Date().getHours() < 8 ? '2026-01-01' : '2026-01-02' }
+    : { path })
+  const before = await Promise.all([getMemo(), getDone(), getDuty()])
+  vi.setSystemTime(new Date(2026, 0, 2, 8))
+  const after = await Promise.all([getMemo(), getDone(), getDuty()])
+  expect(before[0].path).toBe('/api/memo?date=2026-01-01')
+  expect(after[0].path).toBe('/api/memo?date=2026-01-02')
+  expect(after[1].path).toBe('/api/homework-done?date=2026-01-02')
+  expect(after[2]).toBe(before[2])
+  expect(api.get.mock.calls.filter(([p]) => p === '/api/today')).toHaveLength(2)
+})

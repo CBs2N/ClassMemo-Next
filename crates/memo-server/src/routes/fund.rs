@@ -30,12 +30,21 @@ const UPLOAD_MAX: usize = IMAGE_MAX as usize + 256 * 1024;
 
 /// `GET /api/finance`
 pub async fn list_finance(State(state): State<SharedState>) -> ApiResult<Response> {
-    let db = state.store.read();
-    let mut list: Vec<Finance> = db.finances.clone();
+    let mut list: Vec<Finance> = state.store.read().finances.clone();
     list.sort_by(|a, b| b.date.cmp(&a.date).then(b.id.cmp(&a.id)));
     let records: Vec<Value> = list.iter().map(finance_json).collect();
     let summary = summarize(&list);
-    Ok(Json(json!({ "records": records, "summary": summary })).into_response())
+    // 公开源码包不含个人收款码，按当前部署实际提供的文件显示。
+    let qr = state.config.public_dir.join("qr");
+    let donation_codes: Vec<_> = ["wechat.png", "alipay.jpg"]
+        .into_iter()
+        .filter(|name| qr.join(name).is_file())
+        .collect();
+    Ok(Json(json!({
+        "records": records,
+        "summary": summary,
+        "donationCodes": donation_codes,
+    })).into_response())
 }
 
 /// `POST /api/finance`

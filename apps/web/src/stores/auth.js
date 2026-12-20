@@ -52,11 +52,9 @@ export const useAuthStore = defineStore('auth', {
       return this.user
     },
     async logout() {
-      try {
-        await api.post('/api/logout')
-      } finally {
-        this.user = null
-      }
+      const result = await api.post('/api/logout')
+      if (result?.ok !== true) throw new Error('未收到退出确认，请重试')
+      this.user = null
     },
     setUser(u) {
       this.user = u

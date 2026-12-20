@@ -166,6 +166,7 @@ async function waitUp() {
 
     r = await call('GET', '/api/today');
     check('/api/today 返回日期', !!r.data.date, r.data);
+    const today = r.data.date;
 
     r = await call('GET', '/api/timetable');
     check('/api/timetable 返回结构', 'timetable' in r.data && 'baseTimetable' in r.data, Object.keys(r.data || {}));
@@ -216,11 +217,11 @@ async function waitUp() {
     check('/api/home-layout 返回 blocks', Array.isArray(r.data.blocks), r.data);
 
     console.log('\n— 写入 —');
-    const today = new Date().toISOString().slice(0, 10);
+    // 读写同一个生效日，避免 UTC 日期、学校 8 点换日或测试跨日造成误报。
     r = await call('POST', '/api/memo', { date: today, subject: '语文', content: '<div>冒烟测试</div>' });
     check('保存作业成功', r.status === 200 && r.data.ok === true, r.data);
 
-    r = await call('GET', '/api/memo');
+    r = await call('GET', '/api/memo?date=' + encodeURIComponent(today));
     check('作业已存下', (r.data.memos?.['语文']?.content || '').includes('冒烟测试'), r.data.memos?.['语文']);
 
     r = await call('POST', '/api/wall', { content: '冒烟留言' });
@@ -236,7 +237,6 @@ async function waitUp() {
     check('发公告成功', r.status === 200 && r.data.ok === true, r.data);
 
     console.log('\n— 权限 —');
-    const cookie2 = cookie;
     r = await call('POST', '/api/logout');
     check('登出成功', r.status === 200 && r.data.ok === true, r.data);
     r = await call('GET', '/api/admin/users');

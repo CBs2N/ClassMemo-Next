@@ -970,12 +970,7 @@ fn resolve_sha256(public_dir: &std::path::Path, raw_url: &str, configured: &str)
         .next()
         .unwrap_or("");
     // 只认纯文件名：挡掉目录穿越与绝对路径
-    if name.is_empty()
-        || name.contains("..")
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-    {
+    if !download_filename(name) {
         return String::new();
     }
     let path = public_dir.join("downloads").join(name);
@@ -985,17 +980,14 @@ fn resolve_sha256(public_dir: &std::path::Path, raw_url: &str, configured: &str)
     if !meta.is_file() {
         return String::new();
     }
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let mtime = meta.modified().ok();
 
-    static CACHE: once_cell::sync::Lazy<parking_lot::Mutex<HashMap<String, (u64, u64, String)>>> =
+    // 部署目录之间可能同名，秒级时间戳也无法区分短时间内替换的同大小包。
+    type DownloadCache = HashMap<std::path::PathBuf, (u64, std::time::SystemTime, String)>;
+    static CACHE: once_cell::sync::Lazy<parking_lot::Mutex<DownloadCache>> =
         once_cell::sync::Lazy::new(|| parking_lot::Mutex::new(HashMap::new()));
-    if let Some(hit) = CACHE.lock().get(name) {
-        if hit.0 == meta.len() && hit.1 == mtime {
+    if let Some(hit) = CACHE.lock().get(&path) {
+        if hit.0 == meta.len() && Some(hit.1) == mtime {
             return hit.2.clone();
         }
     }
@@ -1016,9 +1008,9 @@ fn resolve_sha256(public_dir: &std::path::Path, raw_url: &str, configured: &str)
     }
     use sha2::Digest as _;
     let hash = hex::encode(hasher.finalize());
-    CACHE
-        .lock()
-        .insert(name.to_string(), (meta.len(), mtime, hash.clone()));
+    if let Some(modified) = mtime {
+        CACHE.lock().insert(path, (meta.len(), modified, hash.clone()));
+    }
     hash
 }
 
@@ -1036,6 +1028,7 @@ fn download_info(state: &SharedState) -> Value {
     for (k, n) in DL_FIELDS {
         out.insert(k.to_string(), json!(take_str(raw.get(k), n, true)));
     }
+    drop(db);
     // 校验值：管理员留空时按实际文件现算（见 resolve_sha256）
     let public_dir = state.config.public_dir.clone();
     for (url_key, sha_key) in [
@@ -1109,9 +1102,9 @@ pub async fn set_client_download(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    if !ok_url(&installer) {
+    if !ok_url(&installer, ".exe") {
         return Err(ApiError::bad_request(
-            "安装版链接要以 http:// 或 https:// 开头",
+            "安装版链接应为 /downloads/ 下的 .exe 文件或 HTTP(S) 地址",
         ));
     }
     let portable = next
@@ -1119,9 +1112,9 @@ pub async fn set_client_download(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    if !ok_url(&portable) {
+    if !ok_url(&portable, ".zip") {
         return Err(ApiError::bad_request(
-            "免安装版链接要以 http:// 或 https:// 开头",
+            "免安装版链接应为 /downloads/ 下的 .zip 文件或 HTTP(S) 地址",
         ));
     }
     // 校验值必须是 64 位 hex 或留空；留空时桌面 / 安卓端会拒绝自动更新
@@ -2412,12 +2405,21 @@ fn take_str(v: Option<&Value>, max: usize, trim: bool) -> String {
     s.chars().take(max).collect()
 }
 
-/// 链接必须是 http/https（空串算没填）
-fn ok_url(v: &str) -> bool {
-    v.is_empty() || {
-        let lower = v.to_ascii_lowercase();
-        lower.starts_with("http://") || lower.starts_with("https://")
+fn download_filename(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains("..")
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+}
+
+/// 兼容站内打包脚本生成的相对路径以及外部 HTTP(S) 下载页。
+fn ok_url(v: &str, extension: &str) -> bool {
+    if let Some(name) = v.strip_prefix("/downloads/") {
+        return download_filename(name) && name.ends_with(extension);
     }
+    v.is_empty() || reqwest::Url::parse(v).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+    })
 }
 
 /// JSON 值的真假（前端可能传 true / 1 / "true"）

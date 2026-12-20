@@ -3,12 +3,12 @@
  * 用法：SEED_PASSWORD=<测试口令> SEED_HASH=<对应 bcrypt 散列> node scripts/seed-vue-dev.mjs
  * 明文口令仅用于调用方校验环境配置，不会写入数据文件。
  */
-import { mkdirSync, writeFileSync, rmSync } from 'fs';
+import { mkdirSync, writeFileSync, readdirSync, mkdtempSync } from 'fs';
 import { dirname, join, parse, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const DIR = resolve(process.env.SEED_DATA_DIR || join(ROOT, 'build', 'seed-vue-dev'));
+let DIR = resolve(process.env.SEED_DATA_DIR || join(ROOT, 'build', 'seed-vue-dev'));
 const PASSWORD = process.env.SEED_PASSWORD || '';
 const HASH = process.env.SEED_HASH || '';
 if (!PASSWORD || !HASH) {
@@ -29,9 +29,13 @@ function mkUser(id, username, name, level, position, extra = {}) {
   };
 }
 
-// 清掉旧数据重建，保证每次冒烟起点一致
-try { rmSync(DIR, { recursive: true, force: true }); } catch {}
-mkdirSync(join(DIR, 'uploads'), { recursive: true });
+// 永远不清空用户给出的路径。重复运行时在独立的子目录创建新一份测试数据。
+mkdirSync(DIR, { recursive: true });
+if (readdirSync(DIR).length) {
+  DIR = mkdtempSync(join(DIR, 'seed-'));
+  console.warn('目标目录非空，已保留全部原文件。本次请将 DB_PATH 指向 ' + DIR);
+}
+mkdirSync(join(DIR, 'uploads'));
 
 const store = {
   users: [
@@ -99,8 +103,8 @@ const store = {
       { id: 1763000000000, subject: '物理', content: '制作水火箭（周五截止）', due: '2026-12-13', createdBy: '电教', createdAt: '2026-11-01 09:00:00' },
     ],
   },
-  seq: { users: 4, memos: 3, audit_log: 2, announcements: 2, countdowns: 0, finances: 2, funds: 3, votes: 1, wall: 2, messages: 0, activities: 1, homeworkDone: 0, wallReplies: 0, birthdayWishes: 0 },
+  seq: { users: 5, memos: 3, audit_log: 2, announcements: 2, countdowns: 0, finances: 2, funds: 3, votes: 1, wall: 2, messages: 0, activities: 1, homeworkDone: 0, wallReplies: 0, birthdayWishes: 0 },
 };
 
-writeFileSync(join(DIR, 'store.json'), JSON.stringify(store, null, 2));
+writeFileSync(join(DIR, 'store.json'), JSON.stringify(store, null, 2), { flag: 'wx', mode: 0o600 });
 console.log('SEEDED: ' + join(DIR, 'store.json'));

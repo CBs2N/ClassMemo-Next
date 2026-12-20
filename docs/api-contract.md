@@ -2071,6 +2071,8 @@
 
 #### `GET /api/finance` — 赞助收支列表
 
+响应中的 `donationCodes` 数组只列出站点 `qr/` 目录中实际存在的 `wechat.png` 和 `alipay.jpg`。空数组表示隐藏赞助区。
+
 **权限：** 登录
 
 **成功响应**
@@ -3528,7 +3530,7 @@ data: [DONE]
 |---|---|---|
 | `version` | 32 | |
 | `date` | 10 | `YYYY-MM-DD` |
-| `installerUrl` / `portableUrl` | 500 | 必须以 `http://` 或 `https://` 开头 |
+| `installerUrl` / `portableUrl` | 500 | 支持 HTTP(S) 链接，或 `/downloads/` 下的单个文件名（安装版 .exe，免安装版 .zip） |
 | `installerSize` / `portableSize` | 24 | |
 | `installerCode` / `portableCode` | 32 | |
 | `installerSha256` / `portableSha256` | 64 | 64 位十六进制或留空；留空时服务端按实际文件现算 |
@@ -4067,6 +4069,7 @@ S→C: {"type":"pong","revision":1240}
 
 | `type` | 触发场景 | 额外字段 |
 |---|---|---|
+| `memo-override` | 设置或清除作业默认显示日期，首页重新请求 `/api/today` | `revision` |
 | `memo-update` | 作业内容或作业附件发生变化 | `date`、`subject`、`by`、`revision` |
 | `announcement` | 公告增删或附件变化 | `revision` |
 | `wall` | 留言墙发帖 / 回复 / 删除 | `revision` |
