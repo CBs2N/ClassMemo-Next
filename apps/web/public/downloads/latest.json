@@ -1,7 +1,7 @@
 {
-  "version": "3.6.36",
-  "date": "2026-12-20",
-  "installerUrl": "/downloads/ClassMemo-Setup-3.6.36.exe",
-  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.36-portable.zip",
-  "notes": "修复作业默认日期与勾选同步、实时推送重连与换账号未读数、退出登录确认、离线缓存与下载校验、收款码显示等问题；继续优化手表/旧内核适配。"
+  "version": "3.6.37",
+  "date": "2026-12-27",
+  "installerUrl": "/downloads/ClassMemo-Setup-3.6.37.exe",
+  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.37-portable.zip",
+  "notes": "修复调休补课日（如周日调休上周一的课）在课程表点击课程跳转备忘录时日期错误、跳到其它日期的问题；点击后正确打开今天的备忘录。"
 }
