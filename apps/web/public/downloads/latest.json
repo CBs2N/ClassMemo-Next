@@ -1,7 +1,7 @@
 {
-  "version": "3.6.37",
-  "date": "2026-12-27",
-  "installerUrl": "/downloads/ClassMemo-Setup-3.6.37.exe",
-  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.37-portable.zip",
-  "notes": "修复调休补课日（如周日调休上周一的课）在课程表点击课程跳转备忘录时日期错误、跳到其它日期的问题；点击后正确打开今天的备忘录。"
+  "version": "3.6.38",
+  "date": "2026-12-30",
+  "installerUrl": "/downloads/ClassMemo-Setup-3.6.38.exe",
+  "portableUrl": "/downloads/ClassMemo-Desktop-3.6.38-portable.zip",
+  "notes": "桌面端优化全屏检测与消息页切换，显著降低卡顿和资源占用；密码散列升级为 Argon2id（老密码登录后自动升级，原密码继续有效）；悄悄话加密升级为每条消息独立子密钥的 AES-256-GCM（兼容历史密文）；留言墙与悄悄话禁止发送空白/不可见字符消息并清理历史空留言；修复悄悄话页面卡顿与头像加载异常。"
 }

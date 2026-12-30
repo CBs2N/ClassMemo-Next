@@ -340,7 +340,7 @@ pub fn create_float_window(app: &AppHandle, cfg: &Config) -> Result<(), String> 
     TASKBAR_HIDDEN_BY_FULLSCREEN.store(false, Ordering::Release);
     FLOAT_MANUALLY_HIDDEN.store(false, Ordering::Release);
     // 若创建时正有全屏应用，只把任务栏条目藏掉，浮窗本身照常显示
-    if cfg.hide_in_fullscreen && foreground_is_fullscreen() {
+    if cfg.hide_in_fullscreen && foreground_is_fullscreen_except(window_hwnd(&win)) {
         let _ = win.set_skip_taskbar(true);
         TASKBAR_HIDDEN_BY_FULLSCREEN.store(true, Ordering::Release);
     }
@@ -411,7 +411,7 @@ pub fn show_float(app: &AppHandle, state: &AppState) -> Result<String, String> {
     if let Some(w) = app.get_webview_window(FLOAT) {
         w.show().map_err(|e| e.to_string())?;
         let cfg = state.config_snapshot()?;
-        let hide_taskbar = cfg.hide_in_fullscreen && foreground_is_fullscreen();
+        let hide_taskbar = cfg.hide_in_fullscreen && foreground_is_fullscreen_except(window_hwnd(&w));
         let _ = w.set_skip_taskbar(hide_taskbar);
         TASKBAR_HIDDEN_BY_FULLSCREEN.store(hide_taskbar, Ordering::Release);
         let _ = w.set_always_on_top(cfg.float_topmost);
@@ -607,7 +607,7 @@ pub fn set_hide_in_fullscreen(
     state.save_change(app, |cfg| cfg.hide_in_fullscreen = enabled)?;
     // 立即生效：全屏中只藏任务栏条目，浮窗本身保持可见
     if let Some(w) = app.get_webview_window(FLOAT) {
-        let hide = enabled && foreground_is_fullscreen();
+        let hide = enabled && foreground_is_fullscreen_except(window_hwnd(&w));
         let _ = w.set_skip_taskbar(hide);
         TASKBAR_HIDDEN_BY_FULLSCREEN.store(hide, Ordering::Release);
     }
@@ -692,44 +692,65 @@ mod tests {
 
 // ---------------------------------------------------------------- 全屏自动隐藏
 
-/// 是否存在铺满所在显示器的可见顶层窗口（判定「有应用在放全屏」）。
-/// 浮窗被点击后会成为前台，因此不能只检查前台窗口；桌面外壳层要排除。
 #[cfg(windows)]
-pub fn foreground_is_fullscreen() -> bool {
-    use windows_sys::Win32::Foundation::HWND;
+fn window_hwnd(win: &WebviewWindow) -> Option<*mut core::ffi::c_void> {
+    win.hwnd().ok().map(|h| h.0 as *mut core::ffi::c_void)
+}
+
+#[cfg(not(windows))]
+fn window_hwnd(_win: &WebviewWindow) -> Option<*mut core::ffi::c_void> {
+    None
+}
+
+/// 窗口是否铺满所在显示器（判定「有应用在放全屏」）。
+#[cfg(windows)]
+fn fills_monitor(hwnd: *mut core::ffi::c_void) -> bool {
+    use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    unsafe {
+        let mut wr: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd, &mut wr) == 0 {
+            return false;
+        }
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if mon.is_null() {
+            return false;
+        }
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(mon, &mut mi) == 0 {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        wr.left <= m.left + 1
+            && wr.top <= m.top + 1
+            && wr.right >= m.right - 1
+            && wr.bottom >= m.bottom - 1
+    }
+}
+
+/// 是否存在铺满所在显示器的可见顶层窗口。
+///
+/// 性能优化：先只检查前台窗口（全屏应用通常就在前台）；只有前台是浮窗自身
+/// （用户点了浮窗，全屏应用可能被挡在后面）时才枚举全部顶层窗口。
+/// 旧实现每 2 秒无条件 EnumWindows 全系统窗口，是桌面端后台 CPU 占用的主要来源之一。
+#[cfg(windows)]
+fn foreground_is_fullscreen_except(own_hwnd: Option<*mut core::ffi::c_void>) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetShellWindow, GetWindowRect, IsIconic, IsWindowVisible,
-        WNDENUMPROC,
+        EnumWindows, GetClassNameW, GetForegroundWindow, GetShellWindow, IsIconic,
+        IsWindowVisible, WNDENUMPROC,
     };
 
-    fn hwnd_ptr(hwnd: HWND) -> *mut core::ffi::c_void {
-        hwnd
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.is_null() {
+        return false;
     }
-
-    fn fills_monitor(hwnd: HWND) -> bool {
-        unsafe {
-            let mut wr: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
-            if GetWindowRect(hwnd_ptr(hwnd), &mut wr) == 0 {
-                return false;
-            }
-            let mon = MonitorFromWindow(hwnd_ptr(hwnd), MONITOR_DEFAULTTONEAREST);
-            if mon.is_null() {
-                return false;
-            }
-            let mut mi: MONITORINFO = std::mem::zeroed();
-            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(mon, &mut mi) == 0 {
-                return false;
-            }
-            let m = mi.rcMonitor;
-            wr.left <= m.left + 1
-                && wr.top <= m.top + 1
-                && wr.right >= m.right - 1
-                && wr.bottom >= m.bottom - 1
-        }
+    if Some(fg) != own_hwnd {
+        return unsafe { IsIconic(fg) == 0 && IsWindowVisible(fg) != 0 && fills_monitor(fg) };
     }
 
     unsafe extern "system" fn visit(hwnd: HWND, lparam: isize) -> i32 {
@@ -769,37 +790,49 @@ pub fn foreground_is_fullscreen() -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn foreground_is_fullscreen() -> bool {
+fn foreground_is_fullscreen_except(_own_hwnd: Option<*mut core::ffi::c_void>) -> bool {
     false
 }
 
-/// 后台每 2 秒看一眼是否有窗口在全屏：全屏时只把浮窗从**任务栏**移除，
+/// 后台每 3 秒看一眼是否有窗口在全屏：全屏时只把浮窗从**任务栏**移除，
 /// 窗口本身保持显示与置顶；退出全屏再把任务栏条目放回来。
 /// 浮窗即使是前台也不跳过任务栏恢复；不可见/手动隐藏的浮窗绝不调用 show。
+///
+/// 优化点：
+/// * 关闭「全屏时隐藏任务栏条目」时不再做任何 Win32 检测；
+/// * 检测改为前台窗口快路径，只有前台是浮窗自身才枚举顶层窗口；
+/// * 轮询周期从 2 秒放宽到 3 秒，进一步降低后台唤醒。
 pub fn spawn_fullscreen_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            let cfg = app.state::<AppState>().config_snapshot().ok();
-            let enabled = cfg.as_ref().map(|c| c.hide_in_fullscreen).unwrap_or(true);
-            let topmost = cfg.as_ref().map(|c| c.float_topmost).unwrap_or(true);
+            std::thread::sleep(std::time::Duration::from_secs(3));
             let Some(win) = app.get_webview_window(FLOAT) else {
                 TASKBAR_HIDDEN_BY_FULLSCREEN.store(false, Ordering::Release);
                 continue;
             };
+            let Ok(cfg) = app.state::<AppState>().config_snapshot() else {
+                continue;
+            };
+            if !cfg.hide_in_fullscreen {
+                // 功能关闭：若之前因全屏隐藏过任务栏条目，恢复回来即可。
+                if TASKBAR_HIDDEN_BY_FULLSCREEN.swap(false, Ordering::AcqRel) {
+                    let _ = win.set_skip_taskbar(false);
+                    let _ = win.set_always_on_top(cfg.float_topmost);
+                }
+                continue;
+            }
             // 不可见（含手动隐藏）时不动窗口样式，更不能借恢复任务栏把它 show 出来。
-            // 浮窗处于前台只说明用户正在交互，不代表全屏已经退出。
             if FLOAT_MANUALLY_HIDDEN.load(Ordering::Acquire) || !win.is_visible().unwrap_or(false) {
                 continue;
             }
-            let hide_taskbar = enabled && foreground_is_fullscreen();
+            let hide_taskbar = foreground_is_fullscreen_except(window_hwnd(&win));
             let already_hidden = TASKBAR_HIDDEN_BY_FULLSCREEN.load(Ordering::Acquire);
             if hide_taskbar != already_hidden {
                 if win.set_skip_taskbar(hide_taskbar).is_ok() {
                     TASKBAR_HIDDEN_BY_FULLSCREEN.store(hide_taskbar, Ordering::Release);
                     // 切换 skip_taskbar 会变更窗口样式，可能丢置顶，立即恢复。
                     // 这里不调用 show：浮窗可能在检查后恰好被用户隐藏。
-                    if let Err(e) = win.set_always_on_top(topmost) {
+                    if let Err(e) = win.set_always_on_top(cfg.float_topmost) {
                         logging::debug_log(
                             &app,
                             &format!("fullscreen watcher set_always_on_top failed: {e}"),

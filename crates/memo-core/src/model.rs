@@ -526,6 +526,9 @@ pub struct Envelope {
     pub v: i64,
     /// 密钥指纹（sha256 前 8 位），与当前密钥不符时拒绝解密
     pub kid: String,
+    /// v2 起：每条消息独立的 HKDF 盐（base64，16 字节）；v1 旧密文没有该字段
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salt: Option<String>,
     /// base64
     pub iv: String,
     /// base64

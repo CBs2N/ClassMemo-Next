@@ -392,45 +392,57 @@ pub fn is_ymd(s: &str) -> bool {
 
 // ---------------------------------------------------------------- 密码散列
 
-/// 在阻塞线程池里跑 bcrypt（cost 10 单次约 50-100ms）。
+/// 密码散列/校验的全局并发闸门。
+///
+/// Argon2id 每次校验约占用 19 MiB 内存，如果放任并发登录/爆破请求同时跑，
+/// 小内存服务器（例如 600MB 级）可能被瞬间打满。这里把同时进行的密码运算
+/// 限制在 4 个以内，其余排队等待；正常登录延迟不受影响。
+static PASSWORD_SEM: once_cell::sync::Lazy<tokio::sync::Semaphore> =
+    once_cell::sync::Lazy::new(|| tokio::sync::Semaphore::new(4));
+
+/// 在阻塞线程池里跑 Argon2id 散列（约 20-60ms，占用 19 MiB 内存）。
 ///
 /// 绝不能在 async handler 里同步调用：axum 默认 worker 数 ≈ CPU 核数，
 /// 开学季多人同时登录时会把所有 worker 占满，其他接口一起排队。
 pub async fn hash_pwd_blocking(pwd: String) -> ApiResult<String> {
+    let _permit = PASSWORD_SEM.acquire().await;
     tokio::task::spawn_blocking(move || memo_core::auth::hash_pwd(&pwd))
         .await
         .map_err(|_| ApiError::internal("密码散列失败"))?
         .map_err(|_| ApiError::internal("密码散列失败"))
 }
 
-/// 在阻塞线程池里按指定 cost 跑 bcrypt（渐进重哈希用）
-///
-/// cost 12 单次约 200-400ms，比默认的 cost 10 更慢，同样不能占住 async worker。
+/// 按指定 bcrypt cost 生成历史格式散列（仅测试/兼容旧数据使用）。
+#[allow(dead_code)]
 pub async fn hash_pwd_with_cost_blocking(pwd: String, cost: u32) -> ApiResult<String> {
+    let _permit = PASSWORD_SEM.acquire().await;
     tokio::task::spawn_blocking(move || memo_core::auth::hash_pwd_with_cost(&pwd, cost))
         .await
         .map_err(|_| ApiError::internal("密码散列失败"))?
         .map_err(|_| ApiError::internal("密码散列失败"))
 }
 
-/// 在阻塞线程池里校验密码；线程池异常按"不通过"处理（fail-closed）
+/// 在阻塞线程池里校验密码（自动兼容旧 bcrypt 与 Argon2id）；线程池异常按"不通过"处理（fail-closed）
 pub async fn verify_pwd_blocking(pwd: String, hash: String) -> bool {
+    let _permit = PASSWORD_SEM.acquire().await;
     tokio::task::spawn_blocking(move || memo_core::auth::verify_pwd(&pwd, &hash))
         .await
         .unwrap_or(false)
 }
 
-/// 未知账号专用：跑一次同量级的 bcrypt，抹平登录响应时间差
+/// 未知账号专用：跑一次同量级的旧 bcrypt，抹平登录响应时间差
 pub async fn verify_pwd_dummy_blocking(pwd: String) {
+    let _permit = PASSWORD_SEM.acquire().await;
     let _ = tokio::task::spawn_blocking(move || memo_core::auth::verify_pwd_dummy(&pwd)).await;
 }
 
-/// 未知账号专用：**目标 cost** 的等价耗时 bcrypt。
+/// 未知账号专用：**目标强度**（Argon2id）的等价耗时校验。
 ///
-/// 与 `verify_pwd_dummy_blocking` 配对使用：渐进重哈希期间登录路径固定做两次
-/// bcrypt（一次旧 cost、一次新 cost），三条分支耗时才对齐，详见
+/// 与 `verify_pwd_dummy_blocking` 配对使用：渐进升级期间登录路径固定做两次
+/// 运算（一次 Argon2id、一次旧 bcrypt），三条分支耗时才对齐，详见
 /// `memo_core::auth::verify_pwd_dummy_next` 的说明表。
 pub async fn verify_pwd_dummy_next_blocking(pwd: String) {
+    let _permit = PASSWORD_SEM.acquire().await;
     let _ = tokio::task::spawn_blocking(move || memo_core::auth::verify_pwd_dummy_next(&pwd)).await;
 }
 

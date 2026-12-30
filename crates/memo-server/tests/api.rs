@@ -35,13 +35,15 @@ async fn test_app_with_dino_scores_and_state(
 
     // 造几个账号：电教委员（超管）、班主任（超管）、普通同学
     let hash = memo_core::auth::hash_pwd("test1234").unwrap();
+    // elec01 预置为旧版 bcrypt(cost 10) 散列，专门用于验证登录后的透明升级
+    let legacy_hash = memo_core::auth::hash_pwd_with_cost("test1234", 10).unwrap();
     let mk = |id: i64, username: &str, name: &str, level: i64, position: &str| {
         json!({
             "id": id,
             "username": username,
             "display_name": name,
             "student_id": format!("{:02}", id),
-            "password_hash": hash,
+            "password_hash": if username == "elec01" { legacy_hash.clone() } else { hash.clone() },
             "role_level": level,
             "position": position,
             "first_login": 0,
@@ -1384,8 +1386,8 @@ async fn login_upgrades_legacy_bcrypt_hash() {
     };
     assert_ne!(before, after, "散列应被重算覆盖");
     assert!(
-        after.starts_with("$2b$12$"),
-        "登录后应升级到目标 cost 12：{after}"
+        after.starts_with("$argon2id$"),
+        "登录后应升级到 Argon2id：{after}"
     );
     assert!(
         memo_core::auth::verify_pwd("test1234", &after),

@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use memo_core::auth;
 use memo_core::model::{Db, DeviceInfo, User, WallPost, WallReply};
+use memo_core::sanitize;
 use memo_core::time;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -92,14 +93,10 @@ pub async fn create(
     headers: HeaderMap,
     JsonBody(body): JsonBody<Value>,
 ) -> ApiResult<Response> {
-    let content = body
-        .get("content")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .take(500)
-        .collect::<String>();
+    let content = sanitize::clean_plain_text(
+        body.get("content").and_then(|v| v.as_str()).unwrap_or(""),
+        500,
+    );
     if content.is_empty() {
         return Err(ApiError::bad_request("留言内容不能为空"));
     }
@@ -201,14 +198,10 @@ pub async fn reply(
             return Err(ApiError::not_found("留言不存在"));
         }
     }
-    let content = body
-        .get("content")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .take(500)
-        .collect::<String>();
+    let content = sanitize::clean_plain_text(
+        body.get("content").and_then(|v| v.as_str()).unwrap_or(""),
+        500,
+    );
     if content.is_empty() {
         return Err(ApiError::bad_request("回复内容不能为空"));
     }

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/memo-core", "crates/memo-server", "crates/memo-cli"]
 
 [workspace.package]
-version = "3.6.37"
+version = "3.6.38"
 edition = "2021"
 rust-version = "1.75"
 license = "AGPL-3.0"
@@ -27,6 +27,7 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 
 # --- 密码 / 加密 ---
 bcrypt = "0.17"
+argon2 = "0.5"
 aes-gcm = "0.10"
 sha2 = "0.10"
 hmac = "0.12"

@@ -1,4 +1,9 @@
-//! 悄悄话静态加密（AES-256-GCM）。
+//! 悄悄话静态加密（AES-256-GCM，v2 起每条消息用 HKDF-SHA256 派生独立子密钥）。
+//!
+//! 升级说明（v3.6.38）：
+//! * v1 旧密文仍可正常解密（主密钥直接 AES-256-GCM），不会让历史悄悄话失效；
+//! * v2 新密文：随机 16 字节盐 + HKDF-SHA256 派生每条消息独立的 256 位子密钥，
+//!   再走 AES-256-GCM（256 位密钥已是 AES 标准最高等级，不存在 AES-512）。
 //!
 //! 不是端到端加密：服务器持钥可解密，换设备照样能读历史。
 //! 保护的是"数据文件或它的备份泄露"这一档。
@@ -8,6 +13,8 @@
 //! **拿不到密钥就报错，绝不悄悄退化成明文。**
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
+use hmac::{Hmac, Mac};
+use sha2::Sha256 as HmacSha256Hash;
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -18,12 +25,18 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::model::Envelope;
 
-/// 信封版本
-pub const ENVELOPE_VERSION: i64 = 1;
+/// 旧版信封版本（主密钥直接加密，仍需支持解密）
+pub const ENVELOPE_VERSION_V1: i64 = 1;
+/// 当前信封版本（每条消息 HKDF 派生独立子密钥 + AES-256-GCM）
+pub const ENVELOPE_VERSION: i64 = 2;
 /// GCM 推荐 96 位 nonce
 const IV_BYTES: usize = 12;
 /// GCM 认证标签长度
 const TAG_BYTES: usize = 16;
+/// v2 每条消息独立盐长度
+const SALT_BYTES: usize = 16;
+/// HKDF 派生信息（绑定用途，避免与其它场景密钥混用）
+const V2_INFO: &[u8] = b"classmemo-dm-v2";
 
 pub const ENV_KEY: &str = "DM_ENC_KEY";
 pub const ENV_KEY_FILE: &str = "DM_ENC_KEY_FILE";
@@ -112,9 +125,29 @@ impl DmKey {
         parts.iter().copied().collect::<Vec<_>>().join("|")
     }
 
-    /// 加密一段文本
+    /// 用 HKDF-SHA256 从主密钥派生一条消息的 256 位子密钥。
+    fn derive_v2_key(&self, salt: &[u8]) -> Zeroizing<[u8; 32]> {
+        type HmacSha256 = Hmac<HmacSha256Hash>;
+        // HKDF-Extract(salt, master_key) → PRK
+        let mut extract = <HmacSha256 as Mac>::new_from_slice(salt).expect("HMAC 接受任意长度密钥");
+        extract.update(&self.key);
+        let prk = extract.finalize().into_bytes();
+        // HKDF-Expand(PRK, info || 0x01) → 32 字节 OKM（SHA-256 输出正好 32 字节）
+        let mut expand = <HmacSha256 as Mac>::new_from_slice(&prk).expect("HMAC 接受任意长度密钥");
+        expand.update(V2_INFO);
+        expand.update(&[1u8]);
+        let okm = expand.finalize().into_bytes();
+        let mut out = Zeroizing::new([0u8; 32]);
+        out.copy_from_slice(&okm);
+        out
+    }
+
+    /// 加密一段文本（总是产出 v2 信封：随机盐 + HKDF 子密钥 + AES-256-GCM）
     pub fn encrypt(&self, plain: &str, aad: &str) -> Result<Envelope, CryptoError> {
-        let cipher = Aes256Gcm::new_from_slice(&self.key).expect("key length fixed at 32");
+        let mut salt = [0u8; SALT_BYTES];
+        rand::thread_rng().fill_bytes(&mut salt);
+        let subkey = self.derive_v2_key(&salt);
+        let cipher = Aes256Gcm::new_from_slice(&*subkey).expect("key length fixed at 32");
         let mut iv = [0u8; IV_BYTES];
         rand::thread_rng().fill_bytes(&mut iv);
         let nonce = Nonce::from_slice(&iv);
@@ -133,6 +166,7 @@ impl DmKey {
         Ok(Envelope {
             v: ENVELOPE_VERSION,
             kid: self.key_id.clone(),
+            salt: Some(B64.encode(salt)),
             iv: B64.encode(iv),
             ct: B64.encode(ct),
             tag: B64.encode(tag),
@@ -140,8 +174,10 @@ impl DmKey {
     }
 
     /// 解密。失败一律报错 —— 调用方不许用明文兜底。
+    ///
+    /// 同时支持 v1（旧主密钥直连）与 v2（HKDF 子密钥），保证升级后历史密文可读。
     pub fn decrypt(&self, env: &Envelope, aad: &str) -> Result<String, CryptoError> {
-        if env.v != ENVELOPE_VERSION {
+        if env.v != ENVELOPE_VERSION_V1 && env.v != ENVELOPE_VERSION {
             return Err(CryptoError::NotEnvelope);
         }
         if env.kid != self.key_id {
@@ -159,24 +195,48 @@ impl DmKey {
         if iv.len() != IV_BYTES || tag.len() != TAG_BYTES {
             return Err(CryptoError::NotEnvelope);
         }
-        let cipher = Aes256Gcm::new_from_slice(&self.key).expect("key length fixed at 32");
-        let nonce = Nonce::from_slice(&iv);
         let mut combined = ct;
         combined.extend_from_slice(&tag);
         let payload = Payload {
             msg: &combined,
             aad: aad.as_bytes(),
         };
-        let out = cipher
-            .decrypt(nonce, payload)
-            .map_err(|_| CryptoError::DecryptFailed)?;
+        let out = if env.v == ENVELOPE_VERSION_V1 {
+            let cipher = Aes256Gcm::new_from_slice(&self.key).expect("key length fixed at 32");
+            let nonce = Nonce::from_slice(&iv);
+            cipher
+                .decrypt(nonce, payload)
+                .map_err(|_| CryptoError::DecryptFailed)?
+        } else {
+            let salt_raw = env.salt.as_deref().ok_or(CryptoError::NotEnvelope)?;
+            let salt = B64
+                .decode(salt_raw.as_bytes())
+                .map_err(|_| CryptoError::NotEnvelope)?;
+            if salt.len() != SALT_BYTES {
+                return Err(CryptoError::NotEnvelope);
+            }
+            let subkey = self.derive_v2_key(&salt);
+            let cipher = Aes256Gcm::new_from_slice(&*subkey).expect("key length fixed at 32");
+            let nonce = Nonce::from_slice(&iv);
+            cipher
+                .decrypt(nonce, payload)
+                .map_err(|_| CryptoError::DecryptFailed)?
+        };
         String::from_utf8(out).map_err(|_| CryptoError::DecryptFailed)
     }
 
-    /// 是否是合法的密文信封形状
+    /// 是否是合法的密文信封形状（v1 旧密文与 v2 新密文都接受）
     pub fn is_envelope(v: &serde_json::Value) -> bool {
-        v.get("v").and_then(|x| x.as_i64()) == Some(ENVELOPE_VERSION)
-            && v.get("iv").and_then(|x| x.as_str()).is_some()
+        let Some(ver) = v.get("v").and_then(|x| x.as_i64()) else {
+            return false;
+        };
+        if ver != ENVELOPE_VERSION_V1 && ver != ENVELOPE_VERSION {
+            return false;
+        }
+        if ver == ENVELOPE_VERSION && v.get("salt").and_then(|x| x.as_str()).is_none() {
+            return false;
+        }
+        v.get("iv").and_then(|x| x.as_str()).is_some()
             && v.get("ct").and_then(|x| x.as_str()).is_some()
             && v.get("tag").and_then(|x| x.as_str()).is_some()
             && v.get("kid").and_then(|x| x.as_str()).is_some()
@@ -262,10 +322,38 @@ mod tests {
     fn encrypt_decrypt_round_trip() {
         let key = DmKey::from_hex(&"11".repeat(32), "test").unwrap();
         let env = key.encrypt("悄悄话内容", "dm|1|2|3|abc|text").unwrap();
-        assert_eq!(env.v, 1);
+        assert_eq!(env.v, 2);
         assert_eq!(env.kid, key.key_id);
+        assert!(env.salt.is_some(), "v2 信封必须带每条消息独立盐");
         let out = key.decrypt(&env, "dm|1|2|3|abc|text").unwrap();
         assert_eq!(out, "悄悄话内容");
+    }
+
+    #[test]
+    fn legacy_v1_envelope_still_decrypts() {
+        // 按旧版算法（主密钥直接 AES-256-GCM、无盐、v=1）构造一条历史密文
+        let key = DmKey::from_hex(&"55".repeat(32), "test").unwrap();
+        let cipher = Aes256Gcm::new_from_slice(&key.key).unwrap();
+        let iv = [7u8; IV_BYTES];
+        let aad = "dm|1|2|3|abc|text";
+        let combined = cipher
+            .encrypt(
+                Nonce::from_slice(&iv),
+                Payload { msg: b"old secret".as_slice(), aad: aad.as_bytes() },
+            )
+            .unwrap();
+        let (ct, tag) = combined.split_at(combined.len() - TAG_BYTES);
+        let old = Envelope {
+            v: 1,
+            kid: key.key_id.clone(),
+            salt: None,
+            iv: B64.encode(iv),
+            ct: B64.encode(ct),
+            tag: B64.encode(tag),
+        };
+        assert_eq!(key.decrypt(&old, aad).unwrap(), "old secret");
+        assert!(DmKey::is_envelope(&serde_json::to_value(&old).unwrap()));
+        assert!(key.decrypt(&old, "other-aad").is_err());
     }
 
     #[test]

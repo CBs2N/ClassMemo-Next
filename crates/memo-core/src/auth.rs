@@ -1,20 +1,30 @@
-﻿//! 认证：密码散列、会话令牌、权限判定。
+//! 认证：密码散列、会话令牌、权限判定。
 
 use crate::model::{PublicUser, User};
 use crate::positions;
+use argon2::password_hash::{
+    rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
+};
+use argon2::{Algorithm, Argon2, Params, Version};
 
-/// bcrypt cost 因子。**不能改** —— 改了老账号全部无法登录。
-///
-/// 老账号（cost 10）不能重新散列（用户记不住密码），所以这里的常量永远保持 10；
-/// 提高强度靠**渐进重哈希**：登录成功时发现散列的 cost 低于
-/// [`BCRYPT_COST_NEXT`]，就用新 cost 重算一遍并覆盖（见 `needs_rehash`）。
+/// 旧版 bcrypt cost 因子。仅用于校验历史散列与测试造老数据，新密码已改用 Argon2id。
 const BCRYPT_COST: u32 = 10;
 
-/// 目标 bcrypt cost（渐进重哈希的目标值）。
-///
-/// 老散列（cost 10）在**登录成功**后才升级，不会在改密码/建号时立刻生效，
-/// 因此不会让任何老账号突然无法登录。
+/// 历史目标 bcrypt cost（保留常量供兼容旧测试/代码引用；新密码不再使用 bcrypt）。
 pub const BCRYPT_COST_NEXT: u32 = 12;
+
+/// Argon2id 目标参数（OWASP 推荐档：19 MiB 内存、2 轮、1 并行度）。
+/// 新密码与登录后的渐进重哈希都使用这套参数；老 bcrypt 散列校验通过后透明升级。
+pub const ARGON2_MEM_KIB: u32 = 19 * 1024;
+pub const ARGON2_ITERS: u32 = 2;
+pub const ARGON2_LANES: u32 = 1;
+
+/// 构造 Argon2id 实例（固定目标参数）。
+pub fn argon2id() -> Argon2<'static> {
+    let params = Params::new(ARGON2_MEM_KIB, ARGON2_ITERS, ARGON2_LANES, None)
+        .expect("argon2 参数固定合法");
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+}
 
 /// 从 bcrypt 散列里解析出 cost；解析不出来返回 `None`。
 ///
@@ -22,34 +32,59 @@ pub const BCRYPT_COST_NEXT: u32 = 12;
 /// cost 是 `$` 分段后的第 3 段。
 pub fn bcrypt_cost_of(hash: &str) -> Option<u32> {
     let mut seg = hash.split('$');
-    // 第 1 段是 `$` 之前的空串，第 2 段是版本号（`2a`/`2b`/`2y`），第 3 段是 cost。
     seg.next()?;
     let version = seg.next()?;
     if !version.starts_with('2') {
         return None;
     }
     let cost: u32 = seg.next()?.parse().ok()?;
-    // bcrypt 只接受 4~31；越界说明不是合法散列，按"解析失败"处理。
     if !(4..=31).contains(&cost) {
         return None;
     }
     Some(cost)
 }
 
-/// 散列是否需要按目标 cost 重算。
-///
-/// * cost 低于 `BCRYPT_COST_NEXT` → `true`（登录成功后重算并覆盖）；
-/// * cost 已达标 → `false`；
-/// * **解析失败 → `false`**：宁可漏一次升级，也不能把坏散列判成"要重算"
-///   而在登录路径上做无谓的 bcrypt 开销。
-pub fn needs_rehash(hash: &str) -> bool {
-    match bcrypt_cost_of(hash) {
-        Some(cost) => cost < BCRYPT_COST_NEXT,
-        None => false,
+/// 是否是 Argon2 PHC 字符串（含 argon2i/argon2d/argon2id）
+fn is_argon2_hash(hash: &str) -> bool {
+    hash.starts_with("$argon2")
+}
+
+/// 是否是 Argon2id 且参数不低于当前目标档位
+pub fn is_argon2id_target(hash: &str) -> bool {
+    let Ok(parsed) = PasswordHash::new(hash) else {
+        return false;
+    };
+    if parsed.algorithm.as_str() != "argon2id" {
+        return false;
+    }
+    let get = |key: &str| -> Option<u32> {
+        parsed
+            .params
+            .get(key)
+            .and_then(|v| v.decimal().ok())
+    };
+    match (get("m"), get("t"), get("p")) {
+        (Some(m), Some(t), Some(p)) => {
+            m >= ARGON2_MEM_KIB && t >= ARGON2_ITERS && p >= ARGON2_LANES
+        }
+        _ => false,
     }
 }
 
-/// 按指定 cost 生成密码散列（渐进重哈希用）。
+/// 散列是否需要升级重算。
+///
+/// * 任何合法的旧 bcrypt 散列（cost 10/12/...）→ `true`，登录成功后升级为 Argon2id；
+/// * Argon2id 但参数低于当前目标 → `true`；
+/// * 已达标的 Argon2id → `false`；
+/// * 解析失败 → `false`：宁可漏一次升级，也不能把坏散列判成"要重算"。
+pub fn needs_rehash(hash: &str) -> bool {
+    if is_argon2_hash(hash) {
+        return !is_argon2id_target(hash);
+    }
+    bcrypt_cost_of(hash).is_some()
+}
+
+/// 按指定 bcrypt cost 生成历史格式散列（测试 / 兼容旧数据用）。
 pub fn hash_pwd_with_cost(pwd: &str, cost: u32) -> Result<String, bcrypt::BcryptError> {
     bcrypt::hash(pwd, cost)
 }
@@ -66,24 +101,30 @@ pub fn gen_password(len: usize) -> String {
         .collect()
 }
 
-/// 未知账号登录时的"等价耗时"哈希。
-///
-/// 用 `Lazy` 只生成一次（首次未知账号登录时，在 spawn_blocking 里执行），
-/// 之后每次校验都只是 `bcrypt::verify`，与真实账号的耗时一致。
+/// 未知账号登录时的"等价耗时"哈希（旧 bcrypt cost 10）。
 static DUMMY_HASH: once_cell::sync::Lazy<String> =
     once_cell::sync::Lazy::new(|| bcrypt::hash("classmemo-timing-dummy", BCRYPT_COST).unwrap_or_default());
 
-/// 密码散列（bcrypt cost 10）
-pub fn hash_pwd(pwd: &str) -> Result<String, bcrypt::BcryptError> {
-    bcrypt::hash(pwd, BCRYPT_COST)
+/// 目标强度散列（Argon2id），新密码统一使用。
+pub fn hash_pwd(pwd: &str) -> Result<String, String> {
+    let salt = SaltString::generate(&mut OsRng);
+    argon2id()
+        .hash_password(pwd.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| format!("argon2 散列失败：{e}"))
 }
 
-/// 校验密码
+/// 校验密码：自动识别 Argon2id 与旧 bcrypt 散列。
 ///
-/// `hash` 为空时改用 `DUMMY_HASH`：保证**任何一次校验都真的跑一遍 bcrypt**。
-/// 否则"账号不存在 → 直接返回"会比"密码错误 → 跑 bcrypt"快 50-100ms，
-/// 攻击者用响应时间就能枚举班级账号（账号格式是拼音+学号，本来就半可枚举）。
+/// `hash` 为空时改用 `DUMMY_HASH`：保证任何一次校验都真的跑一遍散列，
+/// 避免用响应时间枚举账号。
 pub fn verify_pwd(pwd: &str, hash: &str) -> bool {
+    if is_argon2_hash(hash) {
+        let Ok(parsed) = PasswordHash::new(hash) else {
+            return false;
+        };
+        return argon2id().verify_password(pwd.as_bytes(), &parsed).is_ok();
+    }
     let target = if hash.is_empty() {
         DUMMY_HASH.as_str()
     } else {
@@ -92,35 +133,34 @@ pub fn verify_pwd(pwd: &str, hash: &str) -> bool {
     bcrypt::verify(pwd, target).unwrap_or(false)
 }
 
-/// 未知账号专用：跑一次与真实校验同量级的 bcrypt（结果恒为 false）
+/// 未知账号专用：跑一次与真实校验同量级的旧 bcrypt（结果恒为 false）
 pub fn verify_pwd_dummy(pwd: &str) -> bool {
     let _ = bcrypt::verify(pwd, DUMMY_HASH.as_str());
     false
 }
 
-/// 目标 cost（`BCRYPT_COST_NEXT`）的等价耗时散列。
+/// 目标强度（Argon2id）的等价耗时散列。
 ///
-/// 渐进重哈希期间，库里同时存在 cost 10 与 cost 12 两种散列。
+/// 渐进升级期间，库里同时存在旧 bcrypt 散列与新 Argon2id 散列。
 /// 为了让「未知账号」「已知账号密码错」「已知账号密码对」三条路径的
-/// bcrypt 开销**完全一致**（避免用响应时间枚举账号），登录路径固定做
-/// **两次** bcrypt，代价组合恒为 {旧 cost, 新 cost}：
+/// 开销一致（避免用响应时间枚举账号），登录路径固定做**两次**校验/散列：
+/// 一次 Argon2id + 一次旧 bcrypt。
 ///
 /// | 场景 | 第一次 | 第二次 | 总代价 |
 /// | --- | --- | --- | --- |
-/// | 未知账号 | dummy@12 | dummy@10 | t12 + t10 |
-/// | 已知·错密码·cost10 | verify@10 | dummy@12 | t10 + t12 |
-/// | 已知·错密码·cost12 | verify@12 | dummy@10 | t12 + t10 |
-/// | 已知·对密码·cost10 | verify@10 | 重哈希@12 | t10 + t12 |
-/// | 已知·对密码·cost12 | verify@12 | dummy@10 | t12 + t10 |
-///
-/// 全部落在 t12 + t10，**没有可区分的时序差异**。
-static DUMMY_HASH_NEXT: once_cell::sync::Lazy<String> = once_cell::sync::Lazy::new(|| {
-    bcrypt::hash("classmemo-timing-dummy-next", BCRYPT_COST_NEXT).unwrap_or_default()
-});
+/// | 未知账号 | dummy@argon2id | dummy@bcrypt | t_a + t_b |
+/// | 已知·错密码·旧 bcrypt | verify@bcrypt | dummy@argon2id | t_b + t_a |
+/// | 已知·错密码·Argon2id | verify@argon2id | dummy@bcrypt | t_a + t_b |
+/// | 已知·对密码·旧 bcrypt | verify@bcrypt | 重哈希@argon2id | t_b + t_a |
+/// | 已知·对密码·Argon2id | verify@argon2id | dummy@bcrypt | t_a + t_b |
+static DUMMY_HASH_NEXT: once_cell::sync::Lazy<String> =
+    once_cell::sync::Lazy::new(|| hash_pwd("classmemo-timing-dummy-next").unwrap_or_default());
 
-/// 未知账号专用：跑一次**目标 cost** 的 bcrypt（结果恒为 false）
+/// 未知账号专用：跑一次**目标强度**的 Argon2id 校验（结果恒为 false）
 pub fn verify_pwd_dummy_next(pwd: &str) -> bool {
-    let _ = bcrypt::verify(pwd, DUMMY_HASH_NEXT.as_str());
+    if let Ok(parsed) = PasswordHash::new(DUMMY_HASH_NEXT.as_str()) {
+        let _ = argon2id().verify_password(pwd.as_bytes(), &parsed);
+    }
     false
 }
 
@@ -178,40 +218,43 @@ mod tests {
     #[test]
     fn password_round_trip() {
         let h = hash_pwd("test1234").unwrap();
-        assert!(h.starts_with("$2"));
+        assert!(h.starts_with("$argon2id$"), "新散列应为 Argon2id：{h}");
         assert!(verify_pwd("test1234", &h));
         assert!(!verify_pwd("wrong", &h));
     }
 
-    /// 老散列（cost 10）必须被判定为"需要重算"。
+    /// 老 bcrypt 散列必须仍能校验通过，并被判定为需要升级。
     #[test]
-    fn needs_rehash_detects_legacy_cost() {
-        let h = hash_pwd("test1234").unwrap();
-        assert!(h.starts_with("$2b$10$"), "老散列应为 cost 10：{h}");
-        assert!(needs_rehash(&h), "cost 10 低于目标 12，应触发重算");
+    fn legacy_bcrypt_still_verifies_and_needs_rehash() {
+        for cost in [10, BCRYPT_COST_NEXT] {
+            let h = hash_pwd_with_cost("test1234", cost).unwrap();
+            assert!(h.starts_with("$2b$"), "老散列应为 bcrypt：{h}");
+            assert!(verify_pwd("test1234", &h), "cost {cost} 的老密码必须仍可登录");
+            assert!(!verify_pwd("wrong", &h));
+            assert!(needs_rehash(&h), "bcrypt 散列应触发升级到 Argon2id");
+        }
     }
 
-    /// 目标 cost 的散列：不再重算，且 hash→verify 往返成立。
+    /// 目标强度的 Argon2id 散列：不再重算，且 hash→verify 往返成立。
     #[test]
-    fn needs_rehash_accepts_target_cost() {
-        let h = hash_pwd_with_cost("test1234", BCRYPT_COST_NEXT).unwrap();
-        assert!(h.starts_with("$2b$12$"), "散列应带目标 cost：{h}");
-        assert!(!needs_rehash(&h), "已达目标 cost，不应再重算");
-        // hash→verify 往返：新散列必须还能验出原密码
+    fn needs_rehash_accepts_target_argon2id() {
+        let h = hash_pwd("test1234").unwrap();
+        assert!(is_argon2id_target(&h));
+        assert!(!needs_rehash(&h), "已达目标强度，不应再重算");
         assert!(verify_pwd("test1234", &h));
         assert!(!verify_pwd("wrong-pwd", &h));
     }
 
-    /// 非法散列一律判"不用重算"，避免在登录路径上做无谓的 bcrypt。
+    /// 非法散列一律判"不用重算"，避免在登录路径上做无谓开销。
     #[test]
     fn needs_rehash_rejects_invalid_hash() {
         assert!(!needs_rehash(""));
         assert!(!needs_rehash("not-a-hash"));
-        assert!(!needs_rehash("$2b$abc$xxxxxxxxxxxxxxxxxxxxxxx")); // cost 段不是数字
-        assert!(!needs_rehash("$2b$99$xxxxxxxxxxxxxxxxxxxxxxx")); // cost 越界（>31）
-        assert!(!needs_rehash("$2b$02$xxxxxxxxxxxxxxxxxxxxxxx")); // cost 越界（<4）
-        assert!(!needs_rehash("$1$xxxxxxxxxxxxxxxxxxxxxxx")); // 不是 bcrypt 版本
-        assert!(!needs_rehash("$2b$")); // 段数不够
+        assert!(!needs_rehash("$2b$abc$xxxxxxxxxxxxxxxxxxxxxxx"));
+        assert!(!needs_rehash("$2b$99$xxxxxxxxxxxxxxxxxxxxxxx"));
+        assert!(!needs_rehash("$2b$02$xxxxxxxxxxxxxxxxxxxxxxx"));
+        assert!(!needs_rehash("$1$xxxxxxxxxxxxxxxxxxxxxxx"));
+        assert!(!needs_rehash("$2b$"));
     }
 
     #[test]

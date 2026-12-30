@@ -53,6 +53,45 @@ static SANITIZER: Lazy<Builder<'static>> = Lazy::new(|| {
     b
 });
 
+/// 是否是"看不见"的字符：空白、控制字符、零宽字符、方向控制、变体选择符等。
+///
+/// 这些字符在页面上不占任何可见宽度，但 `trim()` 不会把它们全部去掉，
+/// 如果只按普通空白判空，就会允许发出"看起来是空消息"的内容。
+fn is_invisible_char(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(
+            c as u32,
+            0x00AD
+                | 0x034F
+                | 0x061C
+                | 0x115F
+                | 0x1160
+                | 0x17B4
+                | 0x17B5
+                | 0x180E
+                | 0x200B..=0x200F
+                | 0x202A..=0x202E
+                | 0x2060..=0x206F
+                | 0x3164
+                | 0xFE00..=0xFE0F
+                | 0xFEFF
+                | 0xFFA0
+                | 0xFFF9..=0xFFFB
+                | 0x1D173..=0x1D17A
+                | 0xE0000..=0xE0FFF
+        )
+}
+
+/// 清理纯文本输入（留言墙 / 悄悄话等）：
+/// 去掉首尾空白与不可见字符，按字符数截断，并再次去掉截断后末尾的不可见字符。
+/// 只含空白或不可见字符时返回空串，调用方据此拒绝"空消息"。
+pub fn clean_plain_text(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim_matches(is_invisible_char);
+    let cut: String = trimmed.chars().take(max_chars).collect();
+    cut.trim_end_matches(is_invisible_char).to_string()
+}
+
 /// 消毒富文本。返回可以安全 `innerHTML` 的片段。
 pub fn sanitize(content: &str) -> String {
     if content.is_empty() {
@@ -401,5 +440,18 @@ mod tests {
         // <br> 仍然换行
         let t2 = html_to_text("a<br>b");
         assert_eq!(t2.lines().filter(|l| !l.trim().is_empty()).count(), 2);
+    }
+
+    #[test]
+    fn clean_plain_text_rejects_invisible_only_content() {
+        assert_eq!(clean_plain_text("   \t\n ", 500), "");
+        assert_eq!(clean_plain_text("\u{200b}\u{200c}\u{200d}\u{feff}", 500), "");
+        assert_eq!(clean_plain_text(" \u{200b}\u{00a0}\u{3000} ", 500), "");
+        assert_eq!(clean_plain_text("\u{00ad}\u{2060}", 500), "");
+        assert_eq!(clean_plain_text("  你好  ", 500), "你好");
+        assert_eq!(clean_plain_text("\u{200b}你好\u{200b}", 500), "你好");
+        assert!(!clean_plain_text("❤️", 500).is_empty());
+        assert_eq!(clean_plain_text("abcdef", 3), "abc");
+        assert_eq!(clean_plain_text("ab \u{200b}", 3), "ab");
     }
 }

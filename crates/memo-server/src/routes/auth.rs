@@ -1,4 +1,4 @@
-﻿//! 认证与会话相关路由。
+//! 认证与会话相关路由。
 //!
 //! 契约见 `docs/api-contract.md` §3.1。
 
@@ -17,16 +17,6 @@ use crate::auth::{clear_session_cookie, current_user_from_headers, session_cooki
 use crate::error::{ApiError, ApiResult};
 use crate::routes::helpers::*;
 use crate::state::SharedState;
-
-/// 登录路径的「第二次 bcrypt」是否该用**目标 cost**。
-///
-/// 登录路径固定做**两次** bcrypt，总代价恒为「旧 cost + 新 cost」：
-/// 未知账号走 dummy@12 + dummy@10，已知账号走 verify@旧cost + dummy@新cost
-/// （对密码时第二次换成真正的重哈希）。三条分支耗时一致，
-/// 用响应时间枚举账号就无从下手。详见 `memo_core::auth::verify_pwd_dummy_next`。
-fn second_op_uses_target_cost(hash_cost: Option<u32>) -> bool {
-    hash_cost.map_or(false, |c| c < auth::BCRYPT_COST_NEXT)
-}
 
 /// `POST /api/login`
 pub async fn login(
@@ -53,12 +43,12 @@ pub async fn login(
     };
 
     let Some(user) = user else {
-        // 未知账号：跑**两次** bcrypt（目标 cost + 旧 cost），再回"账号或密码错误"。
+        // 未知账号：跑**两次**散列（Argon2id + 旧 bcrypt），再回"账号或密码错误"。
         // 提示文案本来就一致，但如果不做这一步，响应时间差（约 50-100ms）
         // 仍然能把"账号存在"暴露出来。
         //
-        // 跑两次而不是一次：渐进重哈希期间库里同时有 cost 10 与 cost 12 两种散列，
-        // 只跑一次会让「已知账号」与「未知账号」的总 bcrypt 开销对不上，
+        // 跑两次而不是一次：渐进升级期间库里同时有旧 bcrypt 与 Argon2id 两种散列，
+        // 只跑一次会让「已知账号」与「未知账号」的总开销对不上，
         // 反而把账号枚举的时序侧信道重新打开。代价组合详见
         // `memo_core::auth::verify_pwd_dummy_next` 的说明表。
         verify_pwd_dummy_next_blocking(password.clone()).await;
@@ -75,15 +65,16 @@ pub async fn login(
         });
     };
 
-    // bcrypt 是同步阻塞调用，放到阻塞线程池，避免占住 async worker
+    // 密码校验（Argon2id / 旧 bcrypt 自动识别）是同步阻塞调用，放到阻塞线程池，
+    // 避免占住 async worker。
     let verified_hash = user.password_hash.clone();
-    // 散列用的 cost：决定「第二次 bcrypt」该用哪个 cost，以对齐总耗时
-    let hash_cost = auth::bcrypt_cost_of(&verified_hash);
+    // 是否需要升级到目标强度（旧 bcrypt 或参数偏低的 Argon2id）
+    let legacy_hash = auth::needs_rehash(&verified_hash);
     let ok = verify_pwd_blocking(password.clone(), verified_hash.clone()).await;
     if !ok {
-        // 密码错也要补第二次 bcrypt：否则「已知账号 + 错密码」会比「未知账号」快，
+        // 密码错也要补第二次运算：否则「已知账号 + 错密码」会比「未知账号」快，
         // 攻击者照样能用响应时间枚举出哪些账号存在。
-        if second_op_uses_target_cost(hash_cost) {
+        if legacy_hash {
             verify_pwd_dummy_next_blocking(password.clone()).await;
         } else {
             verify_pwd_dummy_blocking(password.clone()).await;
@@ -102,18 +93,18 @@ pub async fn login(
 
     state.login_guard.lock().clear(&username);
 
-    // bcrypt cost 渐进升级（老散列 cost 10 → 目标 cost `auth::BCRYPT_COST_NEXT`）。
+    // 密码散列渐进升级（旧 bcrypt → Argon2id；或 Argon2id 参数偏低时升到目标档）。
     //
     // * 密码刚校验通过，所以手里有明文，可以重算散列；
-    // * 重算**在写锁之外**做 —— bcrypt 是 CPU 密集的阻塞调用，不能占着库的写锁；
+    // * 重算**在写锁之外**做 —— Argon2id 是 CPU/内存密集的阻塞调用，不能占着库的写锁；
     // * 重算失败**不让登录失败**：记 warn，继续用旧散列（下次登录再试）；
     // * 只改散列：不动会话（老会话继续有效），也不动 `pwd_at`（密码本身没变）。
     // 是否**尝试**过重哈希（而不是重哈希是否成功）：
-    // 尝试过就说明「第二次 bcrypt」已经发生（哪怕它失败了），不能再补一次 dummy，
-    // 否则这一条分支会比其它分支多花一次 bcrypt，耗时又被区分开了。
-    let attempted_rehash = auth::needs_rehash(&verified_hash);
+    // 尝试过就说明「第二次运算」已经发生（哪怕它失败了），不能再补一次 dummy，
+    // 否则这一条分支会比其它分支多花一次开销，耗时又被区分开了。
+    let attempted_rehash = legacy_hash;
     let rehash = if attempted_rehash {
-        match hash_pwd_with_cost_blocking(password.clone(), auth::BCRYPT_COST_NEXT).await {
+        match hash_pwd_blocking(password.clone()).await {
             Ok(h) => Some(h),
             Err(e) => {
                 tracing::warn!("[auth] 渐进重哈希失败，继续使用旧散列：{}", e.message);
@@ -123,7 +114,7 @@ pub async fn login(
     } else {
         None
     };
-    // 散列已是目标 cost：第二次 bcrypt 用旧 cost 的 dummy 补齐，总代价与其它分支一致
+    // 散列已是目标强度：第二次运算用旧 bcrypt 的 dummy 补齐，总代价与其它分支一致
     if !attempted_rehash {
         verify_pwd_dummy_blocking(password.clone()).await;
     }
@@ -651,17 +642,19 @@ mod tests {
         headers
     }
 
-    /// 反代带了 `X-Forwarded-Proto: https` → cookie 必须带 `Secure`
+    /// 登录路径固定做两次运算（Argon2id + 旧 bcrypt）：
+    /// 旧 bcrypt 散列需要第二次用目标强度；已达标的 Argon2id 用旧 bcrypt dummy 补齐。
     #[test]
-    fn second_op_cost_keeps_login_timing_uniform() {
-        // 登录路径固定做两次 bcrypt，总代价恒为「旧 cost + 新 cost」。
-        // 散列已是目标 cost → 第二次用旧 cost 的 dummy；低于目标 → 第二次用新 cost。
-        assert!(second_op_uses_target_cost(Some(10)));
-        assert!(second_op_uses_target_cost(Some(11)));
-        assert!(!second_op_uses_target_cost(Some(12)));
-        assert!(!second_op_uses_target_cost(Some(13)));
-        // 散列解析不出来（空串/坏格式）→ 按「已是目标 cost」处理，用旧 cost dummy
-        assert!(!second_op_uses_target_cost(None));
+    fn legacy_hash_flag_keeps_login_timing_uniform() {
+        let bcrypt10 = auth::hash_pwd_with_cost("x", 10).unwrap();
+        let bcrypt12 = auth::hash_pwd_with_cost("x", 12).unwrap();
+        assert!(auth::needs_rehash(&bcrypt10));
+        assert!(auth::needs_rehash(&bcrypt12));
+        let argon = auth::hash_pwd("x").unwrap();
+        assert!(!auth::needs_rehash(&argon));
+        // 解析不出来（空串/坏格式）→ 不触发第二次重哈希
+        assert!(!auth::needs_rehash(""));
+        assert!(!auth::needs_rehash("not-a-hash"));
     }
 
     #[test]

@@ -25,6 +25,7 @@ use hmac::{Hmac, Mac};
 use memo_core::auth::has_position;
 use memo_core::crypto::DmKey;
 use memo_core::model::{Db, Message, User};
+use memo_core::sanitize;
 use memo_core::time;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -673,7 +674,7 @@ pub async fn send(
         ));
     }
     let to_id = i64_field(&body, "to").unwrap_or(0);
-    let text: String = str_field(&body, "text").chars().take(1000).collect();
+    let text: String = sanitize::clean_plain_text(&str_field(&body, "text"), 1000);
     if to_id == 0 {
         return Err(ApiError::bad_request("请选择收件人"));
     }
@@ -739,7 +740,7 @@ pub async fn send_to_thread(
         let other = db.users.iter().find(|u| u.id == other_id).cloned();
         (other, base[0].anonymous)
     };
-    let text: String = str_field(&body, "text").chars().take(1000).collect();
+    let text: String = sanitize::clean_plain_text(&str_field(&body, "text"), 1000);
     if text.is_empty() {
         return Err(ApiError::bad_request("内容不能为空"));
     }
